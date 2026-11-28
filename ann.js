@@ -112,9 +112,9 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
 }
 function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
-  /* arrêt sur image : le dessin n'est là que pendant l'arrêt (et en mode annotation) ; il disparaît à la reprise, sauf s'il suit un joueur ou un espace */
-  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !A().on && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return;
-  const fade = (a.type === 'faisceau' || a.freeze || A().on) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
+  /* arrêt sur image : le dessin n'est là que pendant l'arrêt (et en pause en mode annotation, pour le retoucher) ; il disparaît à la reprise, sauf s'il suit un joueur ou un espace */
+  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !(A().on && V().paused) && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return;
+  const fade = (a.type === 'faisceau' || a.freeze || (A().on && V().paused)) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
