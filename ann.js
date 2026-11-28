@@ -23,7 +23,7 @@ function annFreezeTick(v, cv) {
     if (!a.freeze || annFired.has(a.id)) continue;
     if (last < a.t0 && t >= a.t0) {
       annFired.add(a.id); v.pause(); v.currentTime = a.t0 + .02;
-      annHold = { id: a.id, until: a.freeze === 'manual' ? 0 : performance.now() + Number(a.freeze) * 1000 };
+      annHold = { id: a.id, until: (a.freeze === 'manual' && !S.exporting) ? 0 : performance.now() + (a.freeze === 'manual' ? 3 : Number(a.freeze)) * 1000 };
       break;
     }
   }

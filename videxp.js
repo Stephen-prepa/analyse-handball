@@ -1,0 +1,122 @@
+'use strict';
+/* Export vidéo : l'app rejoue les séquences affichées (dessins, animations et arrêts sur image inclus)
+   et enregistre ce qu'on voit en MP4. Tout se passe dans l'appareil : rien n'est envoyé nulle part. */
+const VX = { run: null, last: null };
+const vxMime = () => (window.MediaRecorder ? ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) : '') || '';
+const vxItems = () => seqVisible().slice().sort((a, b) => a.start - b.start);
+const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
+const vxLen = l => l.reduce((s, p) => { const w = vxWin(p); return s + Math.max(0, w.b - w.a); }, 0);
+const vxFmt = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s' : s + ' s'; };
+const vxMB = b => (b / 1048576 < 10 ? (b / 1048576).toFixed(1) : Math.round(b / 1048576)) + ' Mo';
+const VX_CARD = 1.5; /* durée du titre avant chaque séquence d'un montage */
+
+function vxDlg() {
+  if (!S.m) return;
+  if (S.fs) setFs(false);
+  const list = vxItems(), f = S.seqFilter || [];
+  let why = '';
+  if (!S.videoReady) why = 'Choisis d’abord la vidéo du match.';
+  else if (S.linkTry && !S.linkTry.cors) why = 'Cette vidéo est lue depuis un lien que le site protège : l’export vidéo n’est possible qu’avec une vidéo ouverte depuis un fichier de l’appareil (ou un lien qui l’autorise).';
+  else if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream || !vxMime()) why = 'Ce navigateur ne sait pas enregistrer de vidéo. Essaie avec Safari ou Chrome à jour.';
+  else if (!list.length) why = 'Aucune séquence à exporter (vérifie le filtre).';
+  if (why) { openDlg(`<h2>Exporter en vidéo</h2><p class="hint">${esc(why)}</p><div class="btnrow"><button class="btn primary" type="button" data-vx="close">OK</button></div>`); return; }
+  const mime = vxMime(), webm = !/mp4/.test(mime), len = vxLen(list);
+  openDlg(`<h2>Exporter en vidéo</h2>
+    <p class="hint"><b>${list.length} séquence${list.length > 1 ? 's' : ''}</b>${f.length ? ' (selon le filtre choisi)' : ''} · ${vxFmt(len)} de vidéo, dessins et arrêts sur image inclus.</p>
+    <div class="list-row"><label><input type="radio" name="vx-mode" value="montage" checked> Un seul montage, avec un titre avant chaque séquence</label></div>
+    <div class="list-row"><label><input type="radio" name="vx-mode" value="separe"> Un fichier par séquence</label></div>
+    <p class="hint">L’app rejoue les séquences en temps réel pour les enregistrer : compte environ <b>${vxFmt(len + (list.length * VX_CARD))}</b>. <b>Garde cet écran ouvert</b> pendant l’export (pas de verrouillage, pas d’autre application). Pas de son dans ce premier jet. Un arrêt sur image « jusqu’à Lecture » est tenu 3 s dans le clip.</p>
+    ${webm ? '<p class="hint" style="color:var(--red)">Ce navigateur enregistre en WebM : le fichier ne s’ouvrira pas dans QuickTime ni sur iPhone. Utilise plutôt Safari ou un Chrome récent pour obtenir du MP4.</p>' : ''}
+    <div class="btnrow"><button class="btn primary" type="button" data-vx="go">🎬 Lancer l’export</button><button class="btn" type="button" data-vx="close">Annuler</button></div>`);
+}
+
+async function vxRun(mode) {
+  const list = vxItems(), v = V(), mime = vxMime(), ext = /mp4/.test(mime) ? 'mp4' : 'webm', m = S.m;
+  if (!list.length || VX.run) return;
+  const sc = Math.min(1, 1280 / (v.videoWidth || 1280)), cw = (Math.round((v.videoWidth || 1280) * sc) >> 1) << 1, ch = (Math.round((v.videoHeight || 720) * sc) >> 1) << 1;
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d'), R = { x: 0, y: 0, w: cw, h: ch };
+  const total = vxLen(list), run = VX.run = { cancel: false, k: 0, done: 0, cur: 0, total, results: [], t0: Date.now() };
+  const prev = { muted: v.muted, rate: v.playbackRate, t: v.currentTime };
+  if (S.pl) plStop(); S.playWin = null; if (S.ann && S.ann.on) annSet(false);
+  v.pause(); v.muted = true; v.playbackRate = 1; S.exporting = true;
+  let wl = null; try { wl = await navigator.wakeLock.request('screen'); } catch (e) { }
+  const base = slug((m.date || '') + '-' + m.adversaire + '-' + ((S.seqFilter || []).length ? (S.seqFilter || []).map(id => id === '__inc' ? 'a-completer' : id === '__ann' ? 'annotees' : lab(S.settings.phases, id, '')).join('-') : 'sequences'));
+
+  const ui = () => {
+    const el = document.getElementById('vx-p'); if (!el) return;
+    const pct = total ? Math.min(100, Math.round((run.done + run.cur) / total * 100)) : 0, el2 = document.getElementById('vx-t');
+    el.value = pct; if (el2) el2.textContent = 'Séquence ' + Math.min(run.k + 1, list.length) + ' / ' + list.length + ' · ' + pct + ' %';
+  };
+  openDlg(`<h2>Export en cours…</h2><p class="hint">Garde cet écran ouvert. Tu peux annuler à tout moment.</p><progress id="vx-p" max="100" value="0" style="width:100%"></progress><p id="vx-t" class="hint"></p>
+    <div class="btnrow"><button class="btn danger" type="button" data-vx="cancel">Annuler l’export</button></div>`);
+  const tick = setInterval(ui, 300);
+
+  const frames = fn => new Promise(res => { const f = () => { if (run.cancel || fn()) return res(); requestAnimationFrame(f); }; f(); });
+  const draw = () => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch); g.drawImage(v, 0, 0, cw, ch);
+    const t = v.currentTime, ph = v.paused ? performance.now() / 1000 : 0; annOrdered().forEach(a => annDraw(g, a, t, R, ph, false));
+  };
+  const card = (p, k) => {
+    const w = vxWin(p); g.fillStyle = '#0B1522'; g.fillRect(0, 0, cw, ch); g.textAlign = 'center'; g.fillStyle = '#9AA8B6'; g.font = Math.round(ch / 22) + 'px sans-serif';
+    g.fillText(k + ' / ' + list.length + '  ·  ' + fmtL(w.a), cw / 2, ch * .38);
+    g.fillStyle = '#fff'; g.font = 'bold ' + Math.round(ch / 11) + 'px sans-serif'; g.fillText(seqTitle(p), cw / 2, ch * .53, cw * .9);
+    g.fillStyle = '#9AA8B6'; g.font = Math.round(ch / 22) + 'px sans-serif';
+    const who = [p.pnum ? '#' + p.pnum : p.pname || '', p.issue ? lab(S.settings.issues, p.issue, p.issueLabel) : ''].filter(Boolean).join(' · ');
+    g.fillText(who, cw / 2, ch * .63, cw * .9); g.fillText('HBCCS · ' + m.adversaire + ' · ' + (m.date || ''), cw / 2, ch * .78, cw * .9);
+  };
+  const mkRec = () => {
+    const st = cv.captureStream(30), mr = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 4e6 }), ch2 = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size) ch2.push(e.data); };
+    const stopped = new Promise(r => { mr.onstop = r; });
+    mr.start();
+    return { stop: async () => { if (mr.state !== 'inactive') mr.stop(); await stopped; st.getTracks().forEach(t => t.stop()); return new Blob(ch2, { type: mime.split(';')[0] }); } };
+  };
+  const playSeq = async p => {
+    const w = vxWin(p); v.pause(); v.currentTime = w.a;
+    await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 4000); });
+    annLast = null; annHold = null; run.cur = 0; draw();
+    try { await v.play(); } catch (e) { throw new Error('La lecture automatique a été refusée : relance l’export.'); }
+    await frames(() => { draw(); run.cur = Math.max(0, v.currentTime - w.a); return v.currentTime >= w.b || v.ended; });
+    v.pause(); run.done += Math.max(0, w.b - w.a); run.cur = 0;
+  };
+  let err = '';
+  try {
+    if (mode === 'montage') {
+      card(list[0], 1); const rec = mkRec();
+      for (let i = 0; i < list.length && !run.cancel; i++) {
+        run.k = i; card(list[i], i + 1); const t1 = performance.now(); await frames(() => { card(list[i], i + 1); return performance.now() - t1 > VX_CARD * 1000; });
+        if (run.cancel) break; await playSeq(list[i]);
+      }
+      const blob = await rec.stop(); if (!run.cancel) run.results.push({ name: base + '.' + ext, blob });
+    } else {
+      for (let i = 0; i < list.length && !run.cancel; i++) {
+        run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
+        if (!run.cancel) run.results.push({ name: base + '-seq' + String(i + 1).padStart(2, '0') + '-' + slug(seqTitle(list[i])).slice(0, 30) + '.' + ext, blob });
+      }
+    }
+  } catch (e) { err = e.message || String(e); }
+  clearInterval(tick); if (wl) { try { wl.release(); } catch (e) { } }
+  v.pause(); v.muted = prev.muted; v.playbackRate = prev.rate; try { v.currentTime = prev.t; } catch (e) { } S.exporting = false; annHold = null; annLast = null;
+  const cancelled = run.cancel; VX.run = null; VX.last = run.results;
+  if (cancelled && !err) { closeDlg(); toast('Export annulé.', 2500); return; }
+  if (err || !run.results.length) { openDlg(`<h2>Export interrompu</h2><p class="hint">${esc(err || 'Rien n’a été enregistré.')}</p><div class="btnrow"><button class="btn primary" type="button" data-vx="close">OK</button></div>`); return; }
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([run.results[0].blob], run.results[0].name, { type: run.results[0].blob.type })] }));
+  openDlg(`<h2>✅ Export terminé</h2><p class="hint">${run.results.length} fichier${run.results.length > 1 ? 's' : ''} prêt${run.results.length > 1 ? 's' : ''} · ${vxMB(run.results.reduce((s, r) => s + r.blob.size, 0))} au total. Appuie sur « Enregistrer » : le fichier ira dans le dossier de téléchargements du navigateur (ou « Fichiers » sur iPad).</p>
+    ${run.results.map((r, i) => `<div class="list-row"><span class="grow" style="overflow:hidden;text-overflow:ellipsis">${esc(r.name)} <span class="muted">· ${vxMB(r.blob.size)}</span></span><button class="btn small primary" type="button" data-vx="save:${i}">⬇ Enregistrer</button>${canShare ? `<button class="btn small" type="button" data-vx="share:${i}">Partager</button>` : ''}</div>`).join('')}
+    <div class="btnrow">${run.results.length > 1 ? '<button class="btn primary" type="button" data-vx="saveall">⬇ Tout enregistrer</button>' : ''}<button class="btn" type="button" data-vx="close">Fermer</button></div>`);
+}
+function vxSave(r) {
+  const u = URL.createObjectURL(r.blob), a = document.createElement('a'); a.href = u; a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-vx]'); if (!b) return;
+  const [k, i] = b.dataset.vx.split(':');
+  if (k === 'ask') vxDlg();
+  else if (k === 'go') { const r = document.querySelector('input[name="vx-mode"]:checked'); vxRun(r ? r.value : 'montage'); }
+  else if (k === 'cancel') { if (VX.run) VX.run.cancel = true; }
+  else if (k === 'close') closeDlg();
+  else if (k === 'save') { const r = (VX.last || [])[Number(i)]; if (r) vxSave(r); }
+  else if (k === 'saveall') (VX.last || []).forEach((r, n) => setTimeout(() => vxSave(r), n * 500));
+  else if (k === 'share') { const r = (VX.last || [])[Number(i)]; if (r) navigator.share({ files: [new File([r.blob], r.name, { type: r.blob.type })] }).catch(() => { }); }
+});
+document.addEventListener('DOMContentLoaded', () => { const d = document.getElementById('dlg'); if (d) d.addEventListener('close', () => { if (VX.run) VX.run.cancel = true; }); });
