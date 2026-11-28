@@ -110,6 +110,25 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
   g.restore();
   if (a.label) { g.save(); g.globalAlpha = al; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; const mx = (X1 + X2) / 2, my = (Y1 + Y2) / 2 - rb - 26 * u, wd = g.measureText(a.label).width + 16 * u; g.fillStyle = '#000a'; g.fillRect(mx - wd / 2, my - 20 * u, wd, 28 * u); g.fillStyle = '#fff'; g.fillText(a.label, mx, my); g.restore(); }
 }
+/* texte d'un dessin : par défaut au-dessus (cercle, spot, projecteur) ou au milieu (flèche, trait) ; on peut le faire glisser (a.lo = décalage) */
+const annLR = {}; let annFrameN = 0;
+function annDrawLabel(g, a, s, R, u, fade, selected) {
+  const X = R.x + s.x * R.w, Y = R.y + s.y * R.h; let cx, cy;
+  if (s.r !== undefined) { cx = X; cy = Y - s.r * R.w - 30 * u; }
+  else { const X2 = R.x + s.x2 * R.w, Y2 = R.y + s.y2 * R.h; cx = (X + X2) / 2; cy = (Y + Y2) / 2 - 26 * u; }
+  if (a.lo) { cx += a.lo.x * R.w; cy += a.lo.y * R.h; }
+  g.save(); g.setLineDash([]); g.globalAlpha = fade; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const wd = g.measureText(a.label).width + 16 * u, hh = 28 * u;
+  g.fillStyle = '#000a'; g.fillRect(cx - wd / 2, cy - hh / 2, wd, hh); g.fillStyle = '#fff'; g.fillText(a.label, cx, cy + 7 * u);
+  if (selected) { g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(cx - wd / 2 - 3, cy - hh / 2 - 3, wd + 6, hh + 6); }
+  g.restore();
+  if (g.canvas && g.canvas.id === 'annc') annLR[a.id] = { x: cx - wd / 2 - 6, y: cy - hh / 2 - 6, w: wd + 12, h: hh + 12, f: annFrameN };
+}
+function annLabelHit(cx, cy) {
+  const cv = document.getElementById('annc'), r = cv.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, list = annList();
+  for (let i = list.length - 1; i >= 0; i--) { const a = list[i], b = annLR[a.id]; if (a.label && b && b.f === annFrameN && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return a; }
+  return null;
+}
 function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
   /* arrêt sur image : le dessin n'est là que pendant l'arrêt (et en pause en mode annotation, pour le retoucher) ; il disparaît à la reprise, sauf s'il suit un joueur ou un espace */
@@ -144,13 +163,13 @@ function annDraw(g, a, t, R, phase, selected) {
       const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '66'); gr.addColorStop(1, a.col + '00');
       g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
     }
-    if (a.label) { g.globalAlpha = fade; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; const wd = g.measureText(a.label).width + 16 * u; g.fillStyle = '#000a'; g.fillRect(X - wd / 2, Y - r - 44 * u, wd, 28 * u); g.fillStyle = '#fff'; g.fillText(a.label, X, Y - r - 24 * u); }
   } else {
     let x2 = px(s.x2), y2 = py(s.y2);
     if (a.anim === 'trace') { const k = Math.min(1, loc / .9); x2 = lerp(X, x2, k); y2 = lerp(Y, y2, k); }
     g.beginPath(); g.moveTo(X, Y); g.lineTo(x2, y2); g.stroke(); g.setLineDash([]);
     if (a.type === 'arrow') { const an = Math.atan2(y2 - Y, x2 - X), h = 26 * u; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - h * Math.cos(an - .45), y2 - h * Math.sin(an - .45)); g.lineTo(x2 - h * Math.cos(an + .45), y2 - h * Math.sin(an + .45)); g.closePath(); g.fill(); }
   }
+  if (a.label) annDrawLabel(g, a, s, R, u, fade, selected);
   if (selected) { g.setLineDash([6, 6]); g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; const rr = (s.r !== undefined ? s.r * R.w : Math.max(24, Math.hypot(px(s.x2) - X, py(s.y2) - Y) / 2)); const cx = s.r !== undefined ? X : (X + px(s.x2)) / 2, cy = s.r !== undefined ? Y : (Y + py(s.y2)) / 2; g.strokeRect(cx - rr - 8, cy - rr - 8, rr * 2 + 16, rr * 2 + 16); }
   g.restore();
 }
@@ -164,7 +183,7 @@ function annFrame() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
   const list = annList(); if (!list.length && !annDrag) return;
-  const v = V(); annFreezeTick(v, cv);
+  const v = V(); annFreezeTick(v, cv); annFrameN++;
   const t = v.currentTime, R = annRect(cv), phase = v.paused ? performance.now() / 1000 : 0;
   const ph = document.getElementById('annph'), fr = document.getElementById('annfr');
   const nt = document.getElementById('annt'); if (nt) nt.textContent = '▶ ' + fmt(t);
@@ -213,6 +232,7 @@ function annFollowRow(st, sel) {
   let h = '';
   if (plain && !fl.length) h += '<div class="ann-row ann-hint"><span>🔗 Pour que ce dessin suive un joueur : repère d’abord le joueur avec l’outil « Joueur », puis reviens ici (ligne « Suit »).</span><span class="grow"></span><button class="btn small" type="button" data-ann="tool:joueur">Outil Joueur</button></div>';
   if (plain && fl.length) h += `<div class="ann-row"><span class="ann-l">Suit</span>${[['', 'Rien (fixe)', !sel.follow], ...fl.map(x => [x.id, annName(x), sel.follow === x.id])].map(c => `<button class="btn small ${c[2] ? 'primary' : ''}" type="button" data-ann="follow:${c[0]}">${esc(c[1])}</button>`).join('')}</div>`;
+  if (sel && sel.label) h += `<div class="ann-row ann-hint"><span>✍ Glisse le texte sur la vidéo pour le déplacer.</span><span class="grow"></span>${sel.lo ? '<button class="btn small" type="button" data-ann="lo0:1">Texte à sa place</button>' : ''}</div>`;
   if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} disparaît quand la vidéo reprend. Pour qu’il continue, pose-le sur un joueur ou un espace (il le suit), ou choisis « Suit ».</span></div>`;
   return h;
 }
@@ -303,6 +323,7 @@ document.addEventListener('click', e => {
   else if (k === 'delkf' && st.sel && st.sel.type === 'joueur' && st.sel.kf.length > 1) { annPush(); const t = V().currentTime; let bi = 0; st.sel.kf.forEach((q, i) => { if (Math.abs(q.t - t) < Math.abs(st.sel.kf[bi].t - t)) bi = i; }); st.sel.kf.splice(bi, 1); st.sel.t0 = Math.min(st.sel.t0, st.sel.kf[0].t); annSave(); }
   else if (k === 'frz') { const f = val === 'manual' ? 'manual' : Number(val); st.freeze = f; if (st.sel) { annPush(); st.sel.freeze = f; annFired.delete(st.sel.id); annSave(); } }
   else if (k === 'follow' && st.sel) { annPush(); annFollow(st.sel, val || null, V().currentTime); annSave(); }
+  else if (k === 'lo0' && st.sel) { annPush(); delete st.sel.lo; annSave(); }
   else if (k === 'undo') { annUndo(); return; }
   else if (k === 'dup' && st.sel) {
     annPush(); const o = st.sel, d = JSON.parse(JSON.stringify(o)); d.id = uid(); const len = Math.max(1, o.t1 - o.t0);
@@ -361,6 +382,8 @@ function annInit() {
     const st = A(); if (!st.on) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = annNorm(cv, e), v = V(), t = v.currentTime;
     if (st.tool === 'joueur' || st.tool === 'espace') { if (annPlayerTap(st, p, t)) { renderAnnTools(); return; } }
+    const lh = annLabelHit(e.clientX, e.clientY);
+    if (lh) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, label: true, p0: p, o: Object.assign({ x: 0, y: 0 }, lh.lo) }; renderAnnTools(); return; }
     const h = annHit(p, t);
     if (h && h.type === 'joueur') { annPlayerGrab(st, h, p, t); renderAnnTools(); return; }
     if (h && h.type === 'espace') { st.sel = h; renderAnnTools(); return; }
@@ -370,6 +393,7 @@ function annInit() {
     annDrag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, p0: p }; renderAnnTools();
   });
   cv.addEventListener('pointermove', e => {
+    if (annMove && annMove.label) { const p = annNorm(cv, e), m = annMove; m.a.lo = { x: m.o.x + p.x - m.p0.x, y: m.o.y + p.y - m.p0.y }; return; }
     if (annMove && annMove.kf) { const p = annNorm(cv, e), m = annMove; m.kf.x = m.o.x + p.x - m.p0.x; m.kf.y = m.o.y + p.y - m.p0.y; return; }
     if (annMove) { const p = annNorm(cv, e), m = annMove, tgt = m.toEnd ? m.a.b : m.a.a, dx = p.x - m.p0.x, dy = p.y - m.p0.y; tgt.x = m.o.x + dx; tgt.y = m.o.y + dy; if (tgt.x2 !== undefined) { tgt.x2 = m.o.x2 + dx; tgt.y2 = m.o.y2 + dy; } return; }
     if (annDrag) { const r = cv.getBoundingClientRect(); annDrag.x = e.clientX - r.left; annDrag.y = e.clientY - r.top; }
