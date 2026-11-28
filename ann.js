@@ -209,8 +209,9 @@ function renderAnnTools() {
 }
 function annFollowRow(st, sel) {
   const frz = sel ? sel.freeze : st.freeze, plain = sel && sel.type !== 'joueur' && sel.type !== 'espace';
-  const fl = plain ? annList().filter(x => (x.type === 'joueur' || x.type === 'espace') && x.t1 >= sel.t0 && x.t0 <= sel.t1) : [];
+  const fl = plain ? annList().filter(x => (x.type === 'joueur' || x.type === 'espace') && ((x.sid && x.sid === sel.sid) || (x.t1 >= sel.t0 && x.t0 <= sel.t1))) : [];
   let h = '';
+  if (plain && !fl.length) h += '<div class="ann-row ann-hint"><span>🔗 Pour que ce dessin suive un joueur : repère d’abord le joueur avec l’outil « Joueur », puis reviens ici (ligne « Suit »).</span><span class="grow"></span><button class="btn small" type="button" data-ann="tool:joueur">Outil Joueur</button></div>';
   if (plain && fl.length) h += `<div class="ann-row"><span class="ann-l">Suit</span>${[['', 'Rien (fixe)', !sel.follow], ...fl.map(x => [x.id, annName(x), sel.follow === x.id])].map(c => `<button class="btn small ${c[2] ? 'primary' : ''}" type="button" data-ann="follow:${c[0]}">${esc(c[1])}</button>`).join('')}</div>`;
   if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} disparaît quand la vidéo reprend. Pour qu’il continue, pose-le sur un joueur ou un espace (il le suit), ou choisis « Suit ».</span></div>`;
   return h;
