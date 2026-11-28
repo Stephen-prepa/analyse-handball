@@ -444,3 +444,6 @@ body.fs #seqbar{display:none!important}
 #anntools .btn,#anntools .btn.small{min-height:32px;padding:0 9px;font-size:13px;border-radius:8px}
 #anntools .ann-col{width:26px;height:26px;border-width:2px}
 #anntools .ann-l{margin:0 2px 0 2px;font-size:10px}
+
+/* v4c : croix de suppression dans la frise */
+.fr-x{position:absolute;right:4px;top:3px;z-index:3;width:30px;height:24px;display:flex;align-items:center;justify-content:center;background:#E5484D;color:#fff;border-radius:6px;cursor:pointer;font-size:13px;font-style:normal}

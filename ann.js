@@ -1,7 +1,7 @@
 'use strict';
 /* Annotations sur la vidéo : cercle, spot, flèche, trait ; animées ; avec durée et mouvement */
 const ANN_COLS = ['#FF4D4D', '#FFD83D', '#3DDC97', '#5BC0EB', '#FFFFFF'];
-const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', arrow: 'Flèche', line: 'Trait', joueur: 'Joueur', espace: 'Espace' };
+const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', arrow: 'Flèche', line: 'Trait', joueur: 'Joueur', espace: 'Espace' };
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', undo: [], sel: null, follow: null, pair: null });
 let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null;
@@ -93,11 +93,23 @@ function annDraw(g, a, t, R, phase, selected) {
   g.save(); g.globalAlpha = al; g.strokeStyle = a.col; g.fillStyle = a.col; g.lineWidth = Math.max(2, 6 * u); g.lineCap = 'round';
   if (a.anim === 'tourne') { g.setLineDash([18 * u, 14 * u]); g.lineDashOffset = -loc * 70 * u; }
   const X = px(s.x), Y = py(s.y);
-  if (a.type === 'circle' || a.type === 'spot') {
+  if (a.type === 'circle' || a.type === 'spot' || a.type === 'faisceau') {
     let r = s.r * R.w; if (a.anim === 'pulse') r *= 1 + .12 * Math.sin(loc * 7);
     if (a.type === 'circle') {
       g.beginPath(); g.arc(X, Y, r, 0, 7); g.stroke();
       if (a.anim === 'pulse') { g.globalAlpha = al * .35; g.beginPath(); g.arc(X, Y, r * 1.35, 0, 7); g.stroke(); }
+    } else if (a.type === 'faisceau') {
+      /* projecteur du plafond : un faisceau qui descend du haut de l'image jusqu'à une tache de lumière au sol */
+      const k = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, top = R.y, yb = lerp(top, Y, k), w0 = r * .28, wb = lerp(w0, r, k);
+      if (Y > top + 2) {
+        const lg = g.createLinearGradient(0, top, 0, Y); lg.addColorStop(0, a.col + 'c0'); lg.addColorStop(1, a.col + '38');
+        g.fillStyle = lg; g.beginPath(); g.moveTo(X - w0, top); g.lineTo(X + w0, top); g.lineTo(X + wb, yb); g.lineTo(X - wb, yb); g.closePath(); g.fill();
+      }
+      if (k > .5) {
+        g.globalAlpha = al * Math.min(1, (k - .5) * 2);
+        const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '77'); gr.addColorStop(1, a.col + '00');
+        g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
+      }
     } else {
       const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '66'); gr.addColorStop(1, a.col + '00');
       g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
@@ -133,7 +145,7 @@ function annFrame() {
   }
   if (annDrag) {
     g.save(); g.strokeStyle = st.col; g.lineWidth = 4; g.setLineDash([10, 8]); const d = annDrag;
-    if (st.tool === 'circle' || st.tool === 'spot') { g.beginPath(); g.arc(d.x0, d.y0, Math.hypot(d.x - d.x0, d.y - d.y0), 0, 7); g.stroke(); }
+    if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') { g.beginPath(); g.arc(d.x0, d.y0, Math.hypot(d.x - d.x0, d.y - d.y0), 0, 7); g.stroke(); }
     else { g.beginPath(); g.moveTo(d.x0, d.y0); g.lineTo(d.x, d.y); g.stroke(); }
     g.restore();
   }
@@ -155,7 +167,7 @@ function renderAnnTools() {
     <div class="ann-row"><span class="ann-l">Animation</span>${Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Arrêt sur image</span>${Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join('')}</div>
     ${annToolHint(st, sel)}
-    <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">Supprimer</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
+    <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
     ${annFriseHtml(list, sel)}`;
 }
@@ -182,8 +194,14 @@ function annFriseHtml(list, sel) {
   const pc = x => ((x - ra) / (rb - ra) * 100).toFixed(2);
   return `<div class="ann-l" style="margin-top:6px">Frise des dessins <span class="muted">· touche une barre pour la choisir, tire ses bords pour régler apparition / disparition</span></div>
     <div class="frise" id="annfr" data-a="${ra}" data-b="${rb}"><div class="fr-ph" id="annph"></div>
-    ${items.map(a => `<div class="fr-row" data-t="1"><div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
+    ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
     <div class="fr-ax"><span>${fmt(ra)}</span><span>${fmt(rb)}</span></div></div>`;
+}
+function annDelete() {
+  const st = A(); if (!st.sel) return;
+  annPush(); const gone = st.sel; S.m.ann = annList().filter(x => x !== gone && !(x.type === 'espace' && (x.p1 === gone.id || x.p2 === gone.id)));
+  st.sel = null; if (st.follow === gone.id) st.follow = null; annHold = null; annSave(); renderAnnTools();
+  toast('Dessin supprimé. (↶ Annuler pour le remettre)', 2500);
 }
 function annSet(on) {
   const st = A(); st.on = !!on; st.sel = null;
@@ -217,7 +235,10 @@ function annHit(p, t) {
       if ((lx * lx) / (ra * ra) + (ly * ly) / (rb * rb) <= 1.1) return a; continue;
     }
     const s = annGeo(a, t);
-    if (s.r !== undefined) { if (Math.hypot(p.x - s.x, (p.y - s.y)) < s.r + .02) return a; }
+    if (s.r !== undefined) {
+      if (Math.hypot(p.x - s.x, (p.y - s.y)) < s.r + .02) return a;
+      if (a.type === 'faisceau' && p.y <= s.y && s.y > 0 && Math.abs(p.x - s.x) <= lerp(s.r * .28, s.r, Math.max(0, p.y / s.y)) + .02) return a;
+    }
     else { const dx = s.x2 - s.x, dy = s.y2 - s.y, l = dx * dx + dy * dy || 1e-9, k = Math.max(0, Math.min(1, ((p.x - s.x) * dx + (p.y - s.y) * dy) / l)); if (Math.hypot(p.x - (s.x + k * dx), p.y - (s.y + k * dy)) < .025) return a; }
   }
   return null;
@@ -244,7 +265,7 @@ document.addEventListener('click', e => {
   else if (k === 'off') { annSet(false); return; }
   else if (k === 'png') { annExportPNG(); return; }
   else if (k === 'pick') { const a = annList().find(x => x.id === val); if (a) { st.sel = a; V().pause(); V().currentTime = a.t0 + .02; } }
-  else if (k === 'del' && st.sel) { annPush(); const gone = st.sel; S.m.ann = annList().filter(x => x !== gone && !(x.type === 'espace' && (x.p1 === gone.id || x.p2 === gone.id))); st.sel = null; if (st.follow === gone.id) st.follow = null; annSave(); }
+  else if (k === 'del' && st.sel) annDelete();
   else if (k === 'end' && st.sel) {
     annPush(); if (val === '1') { if (!st.sel.b) st.sel.b = JSON.parse(JSON.stringify(st.sel.a)); toast('Déplace le dessin à sa position de fin (la vidéo doit être plus loin dans le temps).', 3500); }
     else delete st.sel.b; annSave();
@@ -311,13 +332,14 @@ function annInit() {
     if (!annDrag) return; const d = annDrag; annDrag = null; const st = A(), p = annNorm(cv, e), R = annRect(cv), t = V().currentTime;
     const len = Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w);
     const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: st.tool, col: st.col, anim: st.anim, t0: t, t1: Math.min(t + st.dur, V().duration || t + st.dur) };
-    if (st.tool === 'circle' || st.tool === 'spot') a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(.03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
+    if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(st.tool === 'faisceau' ? .05 : .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else { if (len < .02) { renderAnnTools(); return; } a.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y }; }
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { annMove = null; annDrag = null; });
   const box = document.getElementById('anntools');
   box.addEventListener('pointerdown', e => {
+    if (e.target.closest('.fr-x')) return;
     const bar = e.target.closest('.fr-bar'), fr = document.getElementById('annfr');
     if (!fr) return;
     const rowEl = fr.querySelector('.fr-row'), W = rowEl ? rowEl.clientWidth : 1, ra = Number(fr.dataset.a), rb = Number(fr.dataset.b);
@@ -347,5 +369,6 @@ document.addEventListener('DOMContentLoaded', annInit);
 document.addEventListener('keydown', e => {
   if (!(S.ann && S.ann.on)) return;
   if (e.key === 'Escape') annSet(false);
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && S.ann.sel && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) { e.preventDefault(); annDelete(); }
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); annUndo(); }
 });
