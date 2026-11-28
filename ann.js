@@ -56,6 +56,30 @@ function pjPos(a, t) {
   for (let i = 0; i < k.length - 1; i++) if (t < k[i + 1].t) { const q = (t - k[i].t) / ((k[i + 1].t - k[i].t) || 1); return { x: lerp(k[i].x, k[i + 1].x, q), y: lerp(k[i].y, k[i + 1].y, q) }; }
   return l;
 }
+/* point d'ancrage d'un joueur (sa position) ou d'un espace (milieu des deux joueurs) à l'instant t */
+function annAnchor(f, t) {
+  if (f.type === 'joueur') return pjPos(f, t);
+  const P = annById(f.p1), Q = annById(f.p2); if (!P || !Q) return { x: .5, y: .5 };
+  const s1 = pjPos(P, t), s2 = pjPos(Q, t); return { x: (s1.x + s2.x) / 2, y: (s1.y + s2.y) / 2 };
+}
+/* géométrie affichée : un dessin qui « suit » se décale comme son joueur / son espace depuis l'instant où il a été attaché */
+function annShown(a, t) {
+  const f = a.follow && annById(a.follow); if (!f || !a.fo || !a.a) return annGeo(a, t);
+  const s = Object.assign({}, a.a), n = annAnchor(f, t), dx = n.x - a.fo.x, dy = n.y - a.fo.y;
+  s.x += dx; s.y += dy; if (s.x2 !== undefined) { s.x2 += dx; s.y2 += dy; } return s;
+}
+/* attache un dessin à un joueur / un espace (id) ou le détache (null) sans le faire sauter : sa position actuelle est conservée */
+function annFollow(a, id, t) {
+  const cur = Object.assign({}, annShown(a, t)); a.a = cur; delete a.b;
+  const f = id && annById(id);
+  if (f) { a.follow = id; a.fo = Object.assign({}, annAnchor(f, t)); } else { delete a.follow; delete a.fo; }
+}
+function annNearAnchor(p, t) {
+  const R = annRect(document.getElementById('annc')), asp = R.h / R.w; let best = null, bd = .05;
+  annList().forEach(a => { if (a.type !== 'joueur' || t < a.t0 || t > a.t1) return; const s = pjPos(a, t), d = Math.hypot(p.x - s.x, (p.y - s.y) * asp); if (d < bd) { bd = d; best = a; } });
+  if (best) return best;
+  const h = annHit(p, t); return h && h.type === 'espace' ? h : null;
+}
 function annName(a) {
   if (a.type === 'joueur') return 'Joueur ' + (a.label || a.n || '');
   if (a.type === 'espace') { const p = annById(a.p1), q = annById(a.p2); return 'Espace ' + ((p && (p.label || p.n)) || '?') + '↔' + ((q && (q.label || q.n)) || '?'); }
@@ -88,12 +112,14 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
 }
 function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
+  /* arrêt sur image : le dessin n'est là que pendant l'arrêt (et en mode annotation) ; il disparaît à la reprise, sauf s'il suit un joueur ou un espace */
+  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !A().on && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return;
   const fade = (a.type === 'faisceau' || a.freeze || A().on) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
   if (a.type === 'espace') { annDrawSpace(g, a, t, R, al, selected, loc); return; }
-  const s = annGeo(a, t), px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280;
+  const s = annShown(a, t), px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280;
   g.save(); g.globalAlpha = al; g.strokeStyle = a.col; g.fillStyle = a.col; g.lineWidth = Math.max(2, 6 * u); g.lineCap = 'round';
   if (a.anim === 'tourne') { g.setLineDash([18 * u, 14 * u]); g.lineDashOffset = -loc * 70 * u; }
   const X = px(s.x), Y = py(s.y);
@@ -175,10 +201,19 @@ function renderAnnTools() {
       <span class="ann-l">Reste</span>${[2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Animation</span>${Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Arrêt sur image</span>${Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join('')}</div>
+    ${annFollowRow(st, sel)}
     ${annToolHint(st, sel)}
     <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
     ${annFriseHtml(list, sel)}`;
+}
+function annFollowRow(st, sel) {
+  const frz = sel ? sel.freeze : st.freeze, plain = sel && sel.type !== 'joueur' && sel.type !== 'espace';
+  const fl = plain ? annList().filter(x => (x.type === 'joueur' || x.type === 'espace') && x.t1 >= sel.t0 && x.t0 <= sel.t1) : [];
+  let h = '';
+  if (plain && fl.length) h += `<div class="ann-row"><span class="ann-l">Suit</span>${[['', 'Rien (fixe)', !sel.follow], ...fl.map(x => [x.id, annName(x), sel.follow === x.id])].map(c => `<button class="btn small ${c[2] ? 'primary' : ''}" type="button" data-ann="follow:${c[0]}">${esc(c[1])}</button>`).join('')}</div>`;
+  if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} disparaît quand la vidéo reprend. Pour qu’il continue, pose-le sur un joueur ou un espace (il le suit), ou choisis « Suit ».</span></div>`;
+  return h;
 }
 function annToolHint(st, sel) {
   if (st.tool === 'joueur') {
@@ -203,12 +238,13 @@ function annFriseHtml(list, sel) {
   const pc = x => ((x - ra) / (rb - ra) * 100).toFixed(2);
   return `<div class="ann-l" style="margin-top:6px">Frise des dessins <span class="muted">· touche une barre pour la choisir, tire ses bords pour régler apparition / disparition</span></div>
     <div class="frise" id="annfr" data-a="${ra}" data-b="${rb}"><div class="fr-ph" id="annph"></div>
-    ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
+    ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${a.follow ? '🔗 ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
     <div class="fr-ax"><span>${fmt(ra)}</span><span id="annt" class="fr-now"></span><span>${fmt(rb)}</span></div></div>`;
 }
 function annDelete() {
   const st = A(); if (!st.sel) return;
-  annPush(); const gone = st.sel; S.m.ann = annList().filter(x => x !== gone && !(x.type === 'espace' && (x.p1 === gone.id || x.p2 === gone.id)));
+  annPush(); const gone = st.sel; annList().forEach(x => { if (x.follow === gone.id) annFollow(x, null, V().currentTime); });
+  S.m.ann = annList().filter(x => x !== gone && !(x.type === 'espace' && (x.p1 === gone.id || x.p2 === gone.id)));
   st.sel = null; if (st.follow === gone.id) st.follow = null; annHold = null; annSave(); renderAnnTools();
   toast('Dessin supprimé. (↶ Annuler pour le remettre)', 2500);
 }
@@ -243,7 +279,7 @@ function annHit(p, t) {
       const lx = qx * ux + qy * uy, ly = -qx * uy + qy * ux, ra = d / 2, rb = Math.max(ra * .45, .02);
       if ((lx * lx) / (ra * ra) + (ly * ly) / (rb * rb) <= 1.1) return a; continue;
     }
-    const s = annGeo(a, t);
+    const s = annShown(a, t);
     if (s.r !== undefined) {
       if (Math.hypot(p.x - s.x, (p.y - s.y)) < s.r + .02) return a;
       if (a.type === 'faisceau' && p.y <= s.y && s.y > 0 && Math.abs(p.x - s.x) <= lerp(s.r * .28, s.r, Math.max(0, p.y / s.y)) + .02) return a;
@@ -265,6 +301,7 @@ document.addEventListener('click', e => {
   else if (k === 'newp') { st.follow = null; st.sel = null; }
   else if (k === 'delkf' && st.sel && st.sel.type === 'joueur' && st.sel.kf.length > 1) { annPush(); const t = V().currentTime; let bi = 0; st.sel.kf.forEach((q, i) => { if (Math.abs(q.t - t) < Math.abs(st.sel.kf[bi].t - t)) bi = i; }); st.sel.kf.splice(bi, 1); st.sel.t0 = Math.min(st.sel.t0, st.sel.kf[0].t); annSave(); }
   else if (k === 'frz') { const f = val === 'manual' ? 'manual' : Number(val); st.freeze = f; if (st.sel) { annPush(); st.sel.freeze = f; annFired.delete(st.sel.id); annSave(); } }
+  else if (k === 'follow' && st.sel) { annPush(); annFollow(st.sel, val || null, V().currentTime); annSave(); }
   else if (k === 'undo') { annUndo(); return; }
   else if (k === 'dup' && st.sel) {
     annPush(); const o = st.sel, d = JSON.parse(JSON.stringify(o)); d.id = uid(); const len = Math.max(1, o.t1 - o.t0);
@@ -343,7 +380,9 @@ function annInit() {
     const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: st.tool, col: st.col, anim: st.anim, t0: t, t1: Math.min(t + st.dur, V().duration || t + st.dur) };
     if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(st.tool === 'faisceau' ? .05 : .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else { if (len < .02) { renderAnnTools(); return; } a.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y }; }
+    const nf = annNearAnchor({ x: a.a.x, y: a.a.y }, t); if (nf) { a.follow = nf.id; a.fo = Object.assign({}, annAnchor(nf, t)); }
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
+    if (nf) toast('🔗 Ce dessin suit ' + annName(nf) + '. Ligne « Suit » pour changer ou arrêter.', 4000);
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { annMove = null; annDrag = null; });
   const box = document.getElementById('anntools');
