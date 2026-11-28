@@ -4,7 +4,11 @@ const ANN_COLS = ['#FF4D4D', '#FFD83D', '#3DDC97', '#5BC0EB', '#FFFFFF'];
 const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', arrow: 'Flèche', line: 'Trait', joueur: 'Joueur', espace: 'Espace' };
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', undo: [], sel: null, follow: null, pair: null });
-let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null;
+let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
+function annScrubTo(x) {
+  const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
+  v.pause(); annHold = null; v.currentTime = Math.max(0, Math.min(v.duration || 1e9, s.ra + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (s.rb - s.ra)));
+}
 const annFired = new Set();
 const FRZ = { 0: 'Aucun', manual: 'Jusqu’à Lecture', 2: '2 s', 4: '4 s', 6: '6 s' };
 function annPush() { const st = A(); st.undo.push(JSON.stringify(annList())); if (st.undo.length > 30) st.undo.shift(); }
@@ -84,7 +88,7 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
 }
 function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
-  const fade = Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
+  const fade = (a.type === 'faisceau' || a.freeze) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
@@ -137,6 +141,7 @@ function annFrame() {
   const v = V(); annFreezeTick(v, cv);
   const t = v.currentTime, R = annRect(cv), phase = v.paused ? performance.now() / 1000 : 0;
   const ph = document.getElementById('annph'), fr = document.getElementById('annfr');
+  const nt = document.getElementById('annt'); if (nt) nt.textContent = '▶ ' + fmt(t);
   if (ph && fr) { const ra = Number(fr.dataset.a), rb = Number(fr.dataset.b); ph.style.left = 'calc(' + Math.max(0, Math.min(1, (t - ra) / ((rb - ra) || 1))) + ' * (100% - 12px))'; }
   annOrdered().forEach(a => annDraw(g, a, t, R, phase, st.on && (a === st.sel || (st.pair && a.id === st.pair))));
   if (annHold && v.paused) {
@@ -195,7 +200,7 @@ function annFriseHtml(list, sel) {
   return `<div class="ann-l" style="margin-top:6px">Frise des dessins <span class="muted">· touche une barre pour la choisir, tire ses bords pour régler apparition / disparition</span></div>
     <div class="frise" id="annfr" data-a="${ra}" data-b="${rb}"><div class="fr-ph" id="annph"></div>
     ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
-    <div class="fr-ax"><span>${fmt(ra)}</span><span>${fmt(rb)}</span></div></div>`;
+    <div class="fr-ax"><span>${fmt(ra)}</span><span id="annt" class="fr-now"></span><span>${fmt(rb)}</span></div></div>`;
 }
 function annDelete() {
   const st = A(); if (!st.sel) return;
@@ -343,12 +348,15 @@ function annInit() {
     const bar = e.target.closest('.fr-bar'), fr = document.getElementById('annfr');
     if (!fr) return;
     const rowEl = fr.querySelector('.fr-row'), W = rowEl ? rowEl.clientWidth : 1, ra = Number(fr.dataset.a), rb = Number(fr.dataset.b);
-    if (!bar) { const row = e.target.closest('.fr-row'); if (row) { const r = row.getBoundingClientRect(); V().pause(); V().currentTime = ra + (e.clientX - r.left) / r.width * (rb - ra); } return; }
+    /* tête de lecture : on la saisit (ou on touche une zone vide de la frise) et on la fait glisser pour parcourir la séquence */
+    if (e.target.closest('.fr-ph') || (!bar && e.target.closest('.fr-row'))) { e.preventDefault(); annScrub = { el: rowEl || fr, ra, rb }; annScrubTo(e.clientX); return; }
+    if (!bar) return;
     const a = annList().find(x => x.id === bar.dataset.id); if (!a) return; e.preventDefault();
     const h = e.target.dataset && e.target.dataset.h;
     annFr = { a, bar, h: h || 'm', x0: e.clientX, t0: a.t0, t1: a.t1, kf0: a.kf ? JSON.parse(JSON.stringify(a.kf)) : null, W, ra, rb, span: rb - ra, snap: JSON.stringify(annList()), moved: false };
   });
   document.addEventListener('pointermove', e => {
+    if (annScrub) { annScrubTo(e.clientX); return; }
     if (!annFr) return; const f = annFr, dt = (e.clientX - f.x0) / f.W * f.span; if (Math.abs(e.clientX - f.x0) > 3) f.moved = true; if (!f.moved) return;
     const dur = V().duration || f.rb;
     if (f.h === 'm') { const len = f.t1 - f.t0; f.a.t0 = Math.max(0, Math.min(dur - len, f.t0 + dt)); f.a.t1 = f.a.t0 + len; if (f.kf0) f.a.kf = f.kf0.map(k => ({ t: k.t + (f.a.t0 - f.t0), x: k.x, y: k.y })); }
@@ -362,6 +370,7 @@ function annInit() {
     else { st.sel = f.a; V().pause(); V().currentTime = f.a.t0 + .02; }
     renderAnnTools();
   };
+  document.addEventListener('pointerup', () => { annScrub = null; }); document.addEventListener('pointercancel', () => { annScrub = null; });
   document.addEventListener('pointerup', frUp); document.addEventListener('pointercancel', frUp);
   requestAnimationFrame(annFrame);
 }

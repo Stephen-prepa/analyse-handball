@@ -349,7 +349,10 @@ body.fs #seqbar{display:none!important}
 .fr-bar.sel{opacity:1;outline:2px solid #fff}
 .fr-h{position:absolute;top:0;bottom:0;width:12px;background:rgba(0,0,0,.35);cursor:ew-resize}
 .fr-h.l{left:0;border-radius:6px 0 0 6px}.fr-h.r{right:0;border-radius:0 6px 6px 0}
-.fr-ph{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);z-index:3;pointer-events:none;margin-left:6px}
+.fr-ph{position:absolute;top:0;bottom:0;width:14px;z-index:4;pointer-events:auto;cursor:ew-resize;margin-left:-1px;touch-action:none}
+.fr-ph::before{content:'';position:absolute;top:0;bottom:0;left:6px;width:2px;background:var(--accent)}
+.fr-ph::after{content:'';position:absolute;top:-2px;left:0;width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px #0008}
+.fr-now{color:var(--accent);font-weight:700}
 .fr-ax{display:flex;justify-content:space-between;color:var(--muted);font-size:11px}
 
 /* ===== v3t : écran de match réorganisé (vidéo plus grande, tout plus discret) ===== */
