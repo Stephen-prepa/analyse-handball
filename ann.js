@@ -88,7 +88,7 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
 }
 function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
-  const fade = (a.type === 'faisceau' || a.freeze) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
+  const fade = (a.type === 'faisceau' || a.freeze || A().on) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
@@ -149,10 +149,14 @@ function annFrame() {
     g.save(); g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; const wd = g.measureText(txt).width + 24; g.fillStyle = '#000b'; g.fillRect(cv.clientWidth / 2 - wd / 2, 10, wd, 30); g.fillStyle = '#fff'; g.fillText(txt, cv.clientWidth / 2, 31); g.restore();
   }
   if (annDrag) {
-    g.save(); g.strokeStyle = st.col; g.lineWidth = 4; g.setLineDash([10, 8]); const d = annDrag;
-    if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') { g.beginPath(); g.arc(d.x0, d.y0, Math.hypot(d.x - d.x0, d.y - d.y0), 0, 7); g.stroke(); }
-    else { g.beginPath(); g.moveTo(d.x0, d.y0); g.lineTo(d.x, d.y); g.stroke(); }
-    g.restore();
+    /* aperçu réel pendant qu'on dessine : on voit le vrai dessin (couleur, forme) et deux repères précis */
+    const d = annDrag, p = { x: (d.x - R.x) / R.w, y: (d.y - R.y) / R.h }, tmp = { type: st.tool, col: st.col, anim: 'fixe', t0: t - 1, t1: t + 99 };
+    if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') tmp.a = { x: d.p0.x, y: d.p0.y, r: Math.max(st.tool === 'faisceau' ? .05 : .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
+    else tmp.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y };
+    annDraw(g, tmp, t, R, 0, false);
+    const cross = (x, y, big) => { g.beginPath(); g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); if (big) g.arc(x, y, 14, 0, 7); g.stroke(); };
+    g.save(); g.lineWidth = 3; g.strokeStyle = '#000c'; cross(d.x0, d.y0, false); cross(d.x, d.y, true);
+    g.lineWidth = 1.5; g.strokeStyle = '#fff'; cross(d.x0, d.y0, false); cross(d.x, d.y, true); g.restore();
   }
 }
 
