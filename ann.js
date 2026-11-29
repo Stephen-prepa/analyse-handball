@@ -110,12 +110,17 @@ function annDrawSpace(g, a, t, R, al, selected, loc) {
   g.restore();
   if (a.label) { g.save(); g.globalAlpha = al; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; const mx = (X1 + X2) / 2, my = (Y1 + Y2) / 2 - rb - 26 * u, wd = g.measureText(a.label).width + 16 * u; g.fillStyle = '#000a'; g.fillRect(mx - wd / 2, my - 20 * u, wd, 28 * u); g.fillStyle = '#fff'; g.fillText(a.label, mx, my); g.restore(); }
 }
+/* point blanc au milieu d'une flèche/trait : on le tire pour courber (position sur la courbe, en pixels du cadre) */
+function annCurveHandle(a, t, R) {
+  const s = annShown(a, t), mx = (s.x + s.x2) / 2 + (a.cv ? a.cv.x / 2 : 0), my = (s.y + s.y2) / 2 + (a.cv ? a.cv.y / 2 : 0);
+  return { x: R.x + mx * R.w, y: R.y + my * R.h };
+}
 /* texte d'un dessin : par défaut au-dessus (cercle, spot, projecteur) ou au milieu (flèche, trait) ; on peut le faire glisser (a.lo = décalage) */
 const annLR = {}; let annFrameN = 0;
 function annDrawLabel(g, a, s, R, u, fade, selected) {
   const X = R.x + s.x * R.w, Y = R.y + s.y * R.h; let cx, cy;
   if (s.r !== undefined) { cx = X; cy = Y - s.r * R.w - 30 * u; }
-  else { const X2 = R.x + s.x2 * R.w, Y2 = R.y + s.y2 * R.h; cx = (X + X2) / 2; cy = (Y + Y2) / 2 - 26 * u; }
+  else { const X2 = R.x + s.x2 * R.w, Y2 = R.y + s.y2 * R.h; cx = (X + X2) / 2 + (a.cv ? a.cv.x * R.w / 2 : 0); cy = (Y + Y2) / 2 + (a.cv ? a.cv.y * R.h / 2 : 0) - 26 * u; }
   if (a.lo) { cx += a.lo.x * R.w; cy += a.lo.y * R.h; }
   g.save(); g.setLineDash([]); g.globalAlpha = fade; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   const wd = g.measureText(a.label).width + 16 * u, hh = 28 * u;
@@ -164,12 +169,14 @@ function annDraw(g, a, t, R, phase, selected) {
       g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
     }
   } else {
-    let x2 = px(s.x2), y2 = py(s.y2);
-    if (a.anim === 'trace') { const k = Math.min(1, loc / .9); x2 = lerp(X, x2, k); y2 = lerp(Y, y2, k); }
-    g.beginPath(); g.moveTo(X, Y); g.lineTo(x2, y2); g.stroke(); g.setLineDash([]);
-    if (a.type === 'arrow') { const an = Math.atan2(y2 - Y, x2 - X), h = 26 * u; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - h * Math.cos(an - .45), y2 - h * Math.sin(an - .45)); g.lineTo(x2 - h * Math.cos(an + .45), y2 - h * Math.sin(an + .45)); g.closePath(); g.fill(); }
+    /* flèche / trait : droit, ou courbe (a.cv = décalage du point de contrôle par rapport au milieu) ; « Se dessine » trace la courbe peu à peu */
+    const X2 = px(s.x2), Y2 = py(s.y2), CX = (X + X2) / 2 + (a.cv ? a.cv.x * R.w : 0), CY = (Y + Y2) / 2 + (a.cv ? a.cv.y * R.h : 0), kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1;
+    const q0x = lerp(X, CX, kk), q0y = lerp(Y, CY, kk), q1x = lerp(CX, X2, kk), q1y = lerp(CY, Y2, kk), x2 = lerp(q0x, q1x, kk), y2 = lerp(q0y, q1y, kk);
+    g.beginPath(); g.moveTo(X, Y); g.quadraticCurveTo(q0x, q0y, x2, y2); g.stroke(); g.setLineDash([]);
+    if (a.type === 'arrow') { const an = Math.hypot(x2 - q0x, y2 - q0y) > .5 ? Math.atan2(y2 - q0y, x2 - q0x) : Math.atan2(Y2 - Y, X2 - X), h = 26 * u; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - h * Math.cos(an - .45), y2 - h * Math.sin(an - .45)); g.lineTo(x2 - h * Math.cos(an + .45), y2 - h * Math.sin(an + .45)); g.closePath(); g.fill(); }
   }
   if (a.label) annDrawLabel(g, a, s, R, u, fade, selected);
+  if (selected && (a.type === 'arrow' || a.type === 'line') && A().on) { const hp = annCurveHandle(a, t, R); g.save(); g.globalAlpha = 1; g.setLineDash([]); g.fillStyle = '#fff'; g.strokeStyle = '#000c'; g.lineWidth = 3; g.beginPath(); g.arc(hp.x, hp.y, 9, 0, 7); g.fill(); g.stroke(); g.restore(); }
   if (selected) { g.setLineDash([6, 6]); g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; const rr = (s.r !== undefined ? s.r * R.w : Math.max(24, Math.hypot(px(s.x2) - X, py(s.y2) - Y) / 2)); const cx = s.r !== undefined ? X : (X + px(s.x2)) / 2, cy = s.r !== undefined ? Y : (Y + py(s.y2)) / 2; g.strokeRect(cx - rr - 8, cy - rr - 8, rr * 2 + 16, rr * 2 + 16); }
   g.restore();
 }
@@ -232,6 +239,7 @@ function annFollowRow(st, sel) {
   let h = '';
   if (plain && !fl.length) h += '<div class="ann-row ann-hint"><span>🔗 Pour que ce dessin suive un joueur : repère d’abord le joueur avec l’outil « Joueur », puis reviens ici (ligne « Suit »).</span><span class="grow"></span><button class="btn small" type="button" data-ann="tool:joueur">Outil Joueur</button></div>';
   if (plain && fl.length) h += `<div class="ann-row"><span class="ann-l">Suit</span>${[['', 'Rien (fixe)', !sel.follow], ...fl.map(x => [x.id, annName(x), sel.follow === x.id])].map(c => `<button class="btn small ${c[2] ? 'primary' : ''}" type="button" data-ann="follow:${c[0]}">${esc(c[1])}</button>`).join('')}</div>`;
+  if (sel && (sel.type === 'arrow' || sel.type === 'line')) h += `<div class="ann-row ann-hint"><span>↝ Tire le <b>point blanc</b> au milieu pour courber ${sel.type === 'arrow' ? 'la flèche' : 'le trait'}.</span><span class="grow"></span>${sel.cv ? '<button class="btn small" type="button" data-ann="cv0:1">Redresser</button>' : ''}</div>`;
   if (sel && sel.label) h += `<div class="ann-row ann-hint"><span>✍ Glisse le texte sur la vidéo pour le déplacer.</span><span class="grow"></span>${sel.lo ? '<button class="btn small" type="button" data-ann="lo0:1">Texte à sa place</button>' : ''}</div>`;
   if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} disparaît quand la vidéo reprend. Pour qu’il continue, pose-le sur un joueur ou un espace (il le suit), ou choisis « Suit ».</span></div>`;
   return h;
@@ -305,7 +313,14 @@ function annHit(p, t) {
       if (Math.hypot(p.x - s.x, (p.y - s.y)) < s.r + .02) return a;
       if (a.type === 'faisceau' && p.y <= s.y && s.y > 0 && Math.abs(p.x - s.x) <= lerp(s.r * .28, s.r, Math.max(0, p.y / s.y)) + .02) return a;
     }
-    else { const dx = s.x2 - s.x, dy = s.y2 - s.y, l = dx * dx + dy * dy || 1e-9, k = Math.max(0, Math.min(1, ((p.x - s.x) * dx + (p.y - s.y) * dy) / l)); if (Math.hypot(p.x - (s.x + k * dx), p.y - (s.y + k * dy)) < .025) return a; }
+    else {
+      const cx = (s.x + s.x2) / 2 + (a.cv ? a.cv.x : 0), cy = (s.y + s.y2) / 2 + (a.cv ? a.cv.y : 0), pt = k => ({ x: (1 - k) * (1 - k) * s.x + 2 * (1 - k) * k * cx + k * k * s.x2, y: (1 - k) * (1 - k) * s.y + 2 * (1 - k) * k * cy + k * k * s.y2 });
+      let prev = pt(0);
+      for (let i = 1; i <= 24; i++) {
+        const q = pt(i / 24), dx = q.x - prev.x, dy = q.y - prev.y, l = dx * dx + dy * dy || 1e-9, k = Math.max(0, Math.min(1, ((p.x - prev.x) * dx + (p.y - prev.y) * dy) / l));
+        if (Math.hypot(p.x - (prev.x + k * dx), p.y - (prev.y + k * dy)) < .025) return a; prev = q;
+      }
+    }
   }
   return null;
 }
@@ -323,6 +338,7 @@ document.addEventListener('click', e => {
   else if (k === 'delkf' && st.sel && st.sel.type === 'joueur' && st.sel.kf.length > 1) { annPush(); const t = V().currentTime; let bi = 0; st.sel.kf.forEach((q, i) => { if (Math.abs(q.t - t) < Math.abs(st.sel.kf[bi].t - t)) bi = i; }); st.sel.kf.splice(bi, 1); st.sel.t0 = Math.min(st.sel.t0, st.sel.kf[0].t); annSave(); }
   else if (k === 'frz') { const f = val === 'manual' ? 'manual' : Number(val); st.freeze = f; if (st.sel) { annPush(); st.sel.freeze = f; annFired.delete(st.sel.id); annSave(); } }
   else if (k === 'follow' && st.sel) { annPush(); annFollow(st.sel, val || null, V().currentTime); annSave(); }
+  else if (k === 'cv0' && st.sel) { annPush(); delete st.sel.cv; annSave(); }
   else if (k === 'lo0' && st.sel) { annPush(); delete st.sel.lo; annSave(); }
   else if (k === 'undo') { annUndo(); return; }
   else if (k === 'dup' && st.sel) {
@@ -382,6 +398,11 @@ function annInit() {
     const st = A(); if (!st.on) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = annNorm(cv, e), v = V(), t = v.currentTime;
     if (st.tool === 'joueur' || st.tool === 'espace') { if (annPlayerTap(st, p, t)) { renderAnnTools(); return; } }
+    const sl = st.sel;
+    if (sl && (sl.type === 'arrow' || sl.type === 'line') && t >= sl.t0 && t <= sl.t1) {
+      const hp = annCurveHandle(sl, t, annRect(cv)), rc = cv.getBoundingClientRect();
+      if (Math.hypot(e.clientX - rc.left - hp.x, e.clientY - rc.top - hp.y) < 22) { annMove = { snap: JSON.stringify(annList()), a: sl, curve: true }; return; }
+    }
     const lh = annLabelHit(e.clientX, e.clientY);
     if (lh) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, label: true, p0: p, o: Object.assign({ x: 0, y: 0 }, lh.lo) }; renderAnnTools(); return; }
     const h = annHit(p, t);
@@ -393,6 +414,11 @@ function annInit() {
     annDrag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, p0: p }; renderAnnTools();
   });
   cv.addEventListener('pointermove', e => {
+    if (annMove && annMove.curve) {
+      const p = annNorm(cv, e), m = annMove, s = annShown(m.a, V().currentTime), cvx = 2 * (p.x - (s.x + s.x2) / 2), cvy = 2 * (p.y - (s.y + s.y2) / 2);
+      if (Math.hypot(cvx, cvy) < .014) delete m.a.cv; else m.a.cv = { x: cvx, y: cvy };
+      return;
+    }
     if (annMove && annMove.label) { const p = annNorm(cv, e), m = annMove; m.a.lo = { x: m.o.x + p.x - m.p0.x, y: m.o.y + p.y - m.p0.y }; return; }
     if (annMove && annMove.kf) { const p = annNorm(cv, e), m = annMove; m.kf.x = m.o.x + p.x - m.p0.x; m.kf.y = m.o.y + p.y - m.p0.y; return; }
     if (annMove) { const p = annNorm(cv, e), m = annMove, tgt = m.toEnd ? m.a.b : m.a.a, dx = p.x - m.p0.x, dy = p.y - m.p0.y; tgt.x = m.o.x + dx; tgt.y = m.o.y + dy; if (tgt.x2 !== undefined) { tgt.x2 = m.o.x2 + dx; tgt.y2 = m.o.y2 + dy; } return; }
