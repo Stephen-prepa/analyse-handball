@@ -456,3 +456,11 @@ body.fs #seqbar{display:none!important}
 .seq-hd{width:46px;margin-left:-40px;justify-content:flex-end;padding:0 6px 0 0}
 .seq-hd.e{margin-left:-6px;justify-content:flex-start;padding:0 0 0 6px}
 .seq-hd i{width:9px}
+
+/* v4o : choix des séquences à exporter */
+.vx-tools{display:flex;gap:6px;margin:4px 0}
+.vx-list{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:4px}
+.vx-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:14px}
+.vx-row:hover{background:var(--raised)}
+.vx-row input{width:20px;height:20px;flex:none}
+.vx-row .dot{flex:none}

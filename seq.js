@@ -50,7 +50,7 @@ function renderBanner() {
         <div class="seq-bg"><span class="seq-bl">Début plus tôt</span>${bt('s', -1, '+1 s')}${bt('s', -2, '+2 s')}${bt('s', -5, '+5 s')}${bt('s', 1, 'Couper 1 s', 'cut')}</div>
         <div class="seq-bg"><span class="seq-bl">Fin plus tard</span>${bt('e', 1, '+1 s')}${bt('e', 2, '+2 s')}${bt('e', 5, '+5 s')}${bt('e', -1, 'Couper 1 s', 'cut')}</div>
       </div>
-      <div class="seq-ea"><button class="btn small" type="button" data-act="seqplay" data-id="${sel.id}">▶ Revoir</button><button class="btn small" type="button" data-act="seqreset" data-id="${sel.id}" ${(sel.offS || sel.offE) ? '' : 'disabled'}>↺ Origine</button></div></div>
+      <div class="seq-ea"><button class="btn small" type="button" data-act="seqplay" data-id="${sel.id}">▶ Revoir</button><button class="btn small" type="button" data-vx="ask:${sel.id}">🎬 Exporter</button><button class="btn small" type="button" data-act="seqreset" data-id="${sel.id}" ${(sel.offS || sel.offE) ? '' : 'disabled'}>↺ Origine</button></div></div>
       <p class="seq-help">Après chaque réglage, la séquence se rejoue. Ta saisie d’origine n’est jamais modifiée.</p>`;
   }
   const cards = vis.map(p => `<div class="seq-card ${p.id === S.seqSel ? 'sel' : ''} ${p.inc ? 'inc' : ''}" style="--cc:${catColor(p.phase, p.phaseColor)}" data-act="seqplay" data-id="${p.id}" role="button" tabindex="0">

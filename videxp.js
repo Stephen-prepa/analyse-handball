@@ -16,36 +16,47 @@ function vxAudio() {
   }
   return VX.ac;
 }
-const vxItems = () => seqVisible().slice().sort((a, b) => a.start - b.start);
+const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVisible()).slice().sort((a, b) => a.start - b.start);
 const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
 const vxLen = l => l.reduce((s, p) => { const w = vxWin(p); return s + Math.max(0, w.b - w.a); }, 0);
 const vxFmt = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s' : s + ' s'; };
 const vxMB = b => (b / 1048576 < 10 ? (b / 1048576).toFixed(1) : Math.round(b / 1048576)) + ' Mo';
 const VX_CARD = 1.5; /* durée du titre avant chaque séquence d'un montage */
 
-function vxDlg() {
+function vxDlg(onlyId) {
   if (!S.m) return;
   if (S.fs) setFs(false);
-  const list = vxItems(), f = S.seqFilter || [];
+  const list = onlyId ? seqList().slice().sort((a, b) => a.start - b.start) : vxItems(), f = S.seqFilter || [];
   let why = '';
   if (!S.videoReady) why = 'Choisis d’abord la vidéo du match.';
   else if (S.linkTry && !S.linkTry.cors) why = 'Cette vidéo est lue depuis un lien que le site protège : l’export vidéo n’est possible qu’avec une vidéo ouverte depuis un fichier de l’appareil (ou un lien qui l’autorise).';
   else if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream || !vxMime()) why = 'Ce navigateur ne sait pas enregistrer de vidéo. Essaie avec Safari ou Chrome à jour.';
   else if (!list.length) why = 'Aucune séquence à exporter (vérifie le filtre).';
   if (why) { openDlg(`<h2>Exporter en vidéo</h2><p class="hint">${esc(why)}</p><div class="btnrow"><button class="btn primary" type="button" data-vx="close">OK</button></div>`); return; }
-  const mime = vxMime(true), webm = !/mp4/.test(mime), len = vxLen(list);
+  const mime = vxMime(true), webm = !/mp4/.test(mime);
   openDlg(`<h2>Exporter en vidéo</h2>
-    <p class="hint"><b>${list.length} séquence${list.length > 1 ? 's' : ''}</b>${f.length ? ' (selon le filtre choisi)' : ''} · ${vxFmt(len)} de vidéo, dessins et arrêts sur image inclus.</p>
+    <p class="hint">Coche les séquences à préparer${!onlyId && f.length ? ' (liste selon le filtre choisi)' : ''}. Dessins et arrêts sur image inclus.</p>
+    <div class="vx-tools"><button class="btn small" type="button" data-vx="all:1">Tout cocher</button><button class="btn small" type="button" data-vx="all:0">Tout décocher</button></div>
+    <div class="vx-list">${list.map(p => { const w = vxWin(p), on = onlyId ? p.id === onlyId : true; return `<label class="vx-row"><input type="checkbox" class="vx-ck" data-id="${esc(p.id)}" ${on ? 'checked' : ''}><i class="dot" style="background:${catColor(p.phase, p.phaseColor)}"></i><span><b>${esc(seqTitle(p))}</b>${p.pnum || p.pname ? ' · ' + esc(p.pnum ? '#' + p.pnum : p.pname) : ''}<small class="muted"> ${fmt(w.a)} · ${Math.round(w.b - w.a)} s${seqAnnN(p) ? ' · ✎' : ''}</small></span></label>`; }).join('')}</div>
+    <p class="hint" id="vx-sum"></p>
     <div class="list-row"><label><input type="radio" name="vx-mode" value="montage" checked> Un seul montage, avec un titre avant chaque séquence</label></div>
     <div class="list-row"><label><input type="radio" name="vx-mode" value="separe"> Un fichier par séquence</label></div>
     <div class="list-row"><label><input type="checkbox" id="vx-snd" checked> Avec le son de la vidéo</label></div>
-    <p class="hint">L’app rejoue les séquences en temps réel pour les enregistrer : compte environ <b>${vxFmt(len + (list.length * VX_CARD))}</b>. <b>Garde cet écran ouvert</b> pendant l’export (pas de verrouillage, pas d’autre application). Le lecteur reste silencieux pendant l’export. Un arrêt sur image « jusqu’à Lecture » est tenu 3 s dans le clip.</p>
+    <p class="hint">L’app rejoue les séquences en temps réel pour les enregistrer. <b>Garde cet écran ouvert</b> pendant l’export (pas de verrouillage, pas d’autre application). Le lecteur reste silencieux pendant l’export. Un arrêt sur image « jusqu’à Lecture » est tenu 3 s dans le clip.</p>
     ${webm ? '<p class="hint" style="color:var(--red)">' + (/mp4/.test(vxMime(false)) ? 'Avec le son, ce navigateur enregistre en WebM, qui ne s’ouvre pas dans QuickTime ni sur iPhone. Décoche « Avec le son » pour obtenir du MP4, ou utilise Safari.' : 'Ce navigateur enregistre en WebM : le fichier ne s’ouvrira pas dans QuickTime ni sur iPhone. Utilise plutôt Safari ou un Chrome récent pour obtenir du MP4.') + '</p>' : ''}
-    <div class="btnrow"><button class="btn primary" type="button" data-vx="go">🎬 Lancer l’export</button><button class="btn" type="button" data-vx="close">Annuler</button></div>`);
+    <div class="btnrow"><button class="btn primary" type="button" data-vx="go" id="vx-go">🎬 Lancer l’export</button><button class="btn" type="button" data-vx="close">Annuler</button></div>`);
+  vxSum();
 }
+/* résumé en direct de ce qui est coché */
+function vxSum() {
+  const ids = vxChecked(), l = vxItems(ids), el = document.getElementById('vx-sum'), go = document.getElementById('vx-go'); if (!el) return;
+  el.innerHTML = l.length ? `<b>${l.length} séquence${l.length > 1 ? 's' : ''}</b> · ${vxFmt(vxLen(l))} de vidéo · compte environ <b>${vxFmt(vxLen(l) + l.length * VX_CARD)}</b> pour la préparer.` : 'Aucune séquence cochée.';
+  if (go) go.disabled = !l.length;
+}
+const vxChecked = () => [...document.querySelectorAll('.vx-ck:checked')].map(c => c.dataset.id);
 
-async function vxRun(mode, withSound) {
-  const list = vxItems(), v = V();
+async function vxRun(mode, withSound, ids) {
+  const list = vxItems(ids), v = V();
   let au = null, soundMsg = '';
   if (withSound) { try { au = vxAudio(); if (au) await au.ctx.resume(); } catch (e) { au = null; } if (!au) soundMsg = 'Le son n’a pas pu être activé sur cet appareil : clip sans son.'; }
   const mime = vxMime(!!au), ext = /mp4/.test(mime) ? 'mp4' : 'webm', m = S.m;
@@ -128,9 +139,10 @@ function vxSave(r) {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-vx]'); if (!b) return;
-  const [k, i] = b.dataset.vx.split(':');
-  if (k === 'ask') vxDlg();
-  else if (k === 'go') { const r = document.querySelector('input[name="vx-mode"]:checked'); const sn = document.getElementById('vx-snd'); vxRun(r ? r.value : 'montage', !sn || sn.checked); }
+  const k = b.dataset.vx.split(':')[0], i = b.dataset.vx.slice(k.length + 1);
+  if (k === 'ask') vxDlg(i || null);
+  else if (k === 'all') { document.querySelectorAll('.vx-ck').forEach(c => { c.checked = i === '1'; }); vxSum(); }
+  else if (k === 'go') { const r = document.querySelector('input[name="vx-mode"]:checked'); const sn = document.getElementById('vx-snd'); const ids = vxChecked(); if (!ids.length) { toast('Coche au moins une séquence.'); return; } vxRun(r ? r.value : 'montage', !sn || sn.checked, ids); }
   else if (k === 'cancel') { if (VX.run) VX.run.cancel = true; }
   else if (k === 'close') closeDlg();
   else if (k === 'save') { const r = (VX.last || [])[Number(i)]; if (r) vxSave(r); }
@@ -138,3 +150,5 @@ document.addEventListener('click', e => {
   else if (k === 'share') { const r = (VX.last || [])[Number(i)]; if (r) navigator.share({ files: [new File([r.blob], r.name, { type: r.blob.type })] }).catch(() => { }); }
 });
 document.addEventListener('DOMContentLoaded', () => { const d = document.getElementById('dlg'); if (d) d.addEventListener('close', () => { if (VX.run) VX.run.cancel = true; }); });
+
+document.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('vx-ck')) vxSum(); });
