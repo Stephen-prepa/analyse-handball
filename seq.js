@@ -36,7 +36,8 @@ function renderBanner() {
   let editor = '<p class="seq-help">Touche une carte pour la revoir, puis règle son début et sa fin.</p>';
   if (sel) {
     const w = seqWin(sel), dur = S.videoReady && isFinite(V().duration) ? V().duration : w.b + 8;
-    const r0 = Math.max(0, w.a - 8), r1 = Math.min(dur, w.b + 8), pc = t => (((t - r0) / ((r1 - r0) || 1)) * 100).toFixed(2);
+    let rg = S.seqRng; if (!rg || rg.id !== sel.id || rg.dur !== dur || w.a < rg.r0 || w.b > rg.r1) rg = S.seqRng = { id: sel.id, dur, r0: Math.max(0, w.a - 8), r1: Math.min(dur, w.b + 8) };
+    const r0 = rg.r0, r1 = rg.r1, pc = t => (((t - r0) / ((r1 - r0) || 1)) * 100).toFixed(2);
     const bt = (which, d, txt, cls) => `<button class="btn small ${cls || ''}" type="button" data-act="seqshift" data-id="${sel.id}" data-w="${which}" data-d="${d}">${txt}</button>`;
     editor = `<div class="seq-ed" style="--cc:${catColor(sel.phase, sel.phaseColor)}">
       <div class="seq-en"><b>${esc(seqTitle(sel))}</b><span class="seq-dur"><span id="seqdur">${Math.round(w.b - w.a)}</span> s <span class="muted mono">${fmt(w.a)} → ${fmt(w.b)}</span></span></div>
@@ -49,7 +50,7 @@ function renderBanner() {
         <div class="seq-bg"><span class="seq-bl">Début plus tôt</span>${bt('s', -1, '+1 s')}${bt('s', -2, '+2 s')}${bt('s', -5, '+5 s')}${bt('s', 1, 'Couper 1 s', 'cut')}</div>
         <div class="seq-bg"><span class="seq-bl">Fin plus tard</span>${bt('e', 1, '+1 s')}${bt('e', 2, '+2 s')}${bt('e', 5, '+5 s')}${bt('e', -1, 'Couper 1 s', 'cut')}</div>
       </div>
-      <div class="seq-ea"><button class="btn small" type="button" data-act="seqplay" data-id="${sel.id}">▶ Revoir</button>${(sel.offS || sel.offE) ? `<button class="btn small" type="button" data-act="seqreset" data-id="${sel.id}">↺ Origine</button>` : ''}</div></div>
+      <div class="seq-ea"><button class="btn small" type="button" data-act="seqplay" data-id="${sel.id}">▶ Revoir</button><button class="btn small" type="button" data-act="seqreset" data-id="${sel.id}" ${(sel.offS || sel.offE) ? '' : 'disabled'}>↺ Origine</button></div></div>
       <p class="seq-help">Après chaque réglage, la séquence se rejoue. Ta saisie d’origine n’est jamais modifiée.</p>`;
   }
   const cards = vis.map(p => `<div class="seq-card ${p.id === S.seqSel ? 'sel' : ''} ${p.inc ? 'inc' : ''}" style="--cc:${catColor(p.phase, p.phaseColor)}" data-act="seqplay" data-id="${p.id}" role="button" tabindex="0">
@@ -190,33 +191,45 @@ document.addEventListener('keydown', e => {
 document.addEventListener('focusin', e => { const t = e.target; if (t.dataset && t.dataset.pkey !== undefined) t.placeholder = 'Appuie sur une touche…'; });
 document.addEventListener('focusout', e => { const t = e.target; if (t.dataset && t.dataset.pkey !== undefined) t.placeholder = 'aucune'; });
 
-/* glisser les bords de la séquence sur la barre */
+/* glisser les bords de la séquence sur la barre : échelle stable, zone de saisie large, la barre s'élargit si on pousse au bord */
 (() => {
   let d = null;
-  document.addEventListener('pointerdown', e => {
-    const h = e.target.closest && e.target.closest('.seq-hd'); if (!h) return;
-    const strip = h.closest('.seq-strip'), p = seqList().find(x => x.id === strip.dataset.id); if (!p) return;
-    e.preventDefault(); h.setPointerCapture(e.pointerId);
-    const w = seqWin(p);
-    d = { h, strip, p, which: h.dataset.hd, r0: Number(strip.dataset.r0), r1: Number(strip.dataset.r1), a: w.a, b: w.b, t: null, last: 0 };
-    h.classList.add('drag');
-  });
-  document.addEventListener('pointermove', e => {
-    if (!d) return;
-    const r = d.strip.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / (r.width || 1)));
+  const f1 = t => fmt(Math.floor(t)) + '.' + Math.floor((t % 1) * 10);
+  const upd = () => {
+    if (!d || d.x == null) return;
+    const r = d.strip.getBoundingClientRect(), f = Math.min(1, Math.max(0, (d.x - r.left) / (r.width || 1)));
     let t = d.r0 + f * (d.r1 - d.r0);
     t = d.which === 's' ? Math.min(t, d.b - 1) : Math.max(t, d.a + 1);
     t = Math.max(d.r0, Math.min(d.r1, t)); d.t = t;
     const pc = x => ((x - d.r0) / ((d.r1 - d.r0) || 1)) * 100, a = d.which === 's' ? t : d.a, b = d.which === 'e' ? t : d.b;
-    d.h.style.left = pc(t) + '%';
+    const hs = d.strip.querySelector('.seq-hd.s'), he = d.strip.querySelector('.seq-hd.e');
+    hs.style.left = pc(a) + '%'; he.style.left = pc(b) + '%';
     const band = d.strip.querySelector('.seq-band'); band.style.left = pc(a) + '%'; band.style.width = (pc(b) - pc(a)) + '%';
     const du = document.getElementById('seqdur'); if (du) du.textContent = Math.round(b - a);
+    const lb = d.strip.parentNode.querySelectorAll('.seq-strip-l span');
+    if (lb.length === 3) { lb[0].textContent = fmt(d.r0); lb[2].textContent = fmt(d.r1); lb[1].textContent = (d.which === 's' ? 'Début ' : 'Fin ') + f1(t) + ' · ' + (b - a).toFixed(1) + ' s'; }
     if (S.videoReady && Date.now() - d.last > 120) { d.last = Date.now(); const v = V(); v.pause(); S.playWin = null; v.currentTime = t; }
+  };
+  document.addEventListener('pointerdown', e => {
+    const h = e.target.closest && e.target.closest('.seq-hd'); if (!h) return;
+    const strip = h.closest('.seq-strip'), p = seqList().find(x => x.id === strip.dataset.id); if (!p) return;
+    e.preventDefault(); h.setPointerCapture(e.pointerId);
+    const w = seqWin(p), dur = S.videoReady && isFinite(V().duration) ? V().duration : Infinity;
+    d = { h, strip, p, which: h.dataset.hd, r0: Number(strip.dataset.r0), r1: Number(strip.dataset.r1), a: w.a, b: w.b, t: null, last: 0, x: null, dur };
+    h.classList.add('drag');
+    /* si on pousse la poignée contre un bord de la barre, la barre s'élargit pour continuer */
+    d.timer = setInterval(() => {
+      if (!d || d.x == null) return; const r = d.strip.getBoundingClientRect(), span = d.r1 - d.r0, k = span * .05;
+      if (d.x > r.right - 14 && d.r1 < d.dur) { d.r1 = Math.min(d.dur, d.r1 + k); upd(); }
+      else if (d.x < r.left + 14 && d.r0 > 0) { d.r0 = Math.max(0, d.r0 - k); upd(); }
+    }, 80);
   });
+  document.addEventListener('pointermove', e => { if (!d) return; d.x = e.clientX; upd(); });
   const fin = e => {
     if (!d) return;
-    const x = d; d = null; x.h.classList.remove('drag');
+    const x = d; d = null; clearInterval(x.timer); x.h.classList.remove('drag');
     if (e.type === 'pointercancel' || x.t == null) { renderBanner(); return; }
+    S.seqRng = { id: x.p.id, dur: x.dur === Infinity ? (S.videoReady && isFinite(V().duration) ? V().duration : x.r1 + 8) : x.dur, r0: x.r0, r1: x.r1 };
     if (x.which === 's') x.p.offS = x.p.start - x.t; else x.p.offE = x.t - x.p.end;
     x.p.updated = Date.now(); saveMatch(); renderJournal(); renderTimeline();
     const n = seqWin(x.p); seqPlay(x.p.id, x.which === 's' ? n.a : Math.max(n.a, n.b - 4));

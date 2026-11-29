@@ -450,3 +450,9 @@ body.fs #seqbar{display:none!important}
 
 /* v4c : croix de suppression dans la frise */
 .fr-x{position:absolute;right:4px;top:3px;z-index:3;width:30px;height:24px;display:flex;align-items:center;justify-content:center;background:#E5484D;color:#fff;border-radius:6px;cursor:pointer;font-size:13px;font-style:normal}
+
+/* v4m : bords de séquence — zones de saisie larges et décalées vers l'extérieur (le début à gauche du trait, la fin à droite) */
+.seq-stripw{padding:0 16px}
+.seq-hd{width:46px;margin-left:-40px;justify-content:flex-end;padding:0 6px 0 0}
+.seq-hd.e{margin-left:-6px;justify-content:flex-start;padding:0 0 0 6px}
+.seq-hd i{width:9px}
