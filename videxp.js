@@ -18,6 +18,16 @@ function vxAudio() {
 }
 const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVisible()).slice().sort((a, b) => a.start - b.start);
 const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
+/* fenêtre réellement enregistrée : celle de la séquence, élargie pour ne pas perdre un arrêt sur image posé tout au bord */
+function vxExp(p) {
+  const w = vxWin(p); let a = w.a, b = w.b;
+  annList().forEach(x => {
+    if (!x.freeze || x.type === 'joueur' || x.type === 'espace' || !(x.sid === p.id || (x.t0 >= w.a && x.t0 <= w.b))) return;
+    if (x.t0 < w.a + .3 && x.t0 >= w.a - 3) a = Math.min(a, Math.max(0, x.t0 - .3));
+    if (x.t0 > w.b - .3 && x.t0 <= w.b + 3) b = Math.max(b, x.t0 + .1);
+  });
+  return { a, b: Math.min(b, V().duration || b) };
+}
 const vxLen = l => l.reduce((s, p) => { const w = vxWin(p); return s + Math.max(0, w.b - w.a); }, 0);
 const vxFmt = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s' : s + ' s'; };
 const vxMB = b => (b / 1048576 < 10 ? (b / 1048576).toFixed(1) : Math.round(b / 1048576)) + ' Mo';
@@ -101,11 +111,11 @@ async function vxRun(mode, withSound, ids) {
     return { stop: async () => { if (mr.state !== 'inactive') mr.stop(); await stopped; vs.getTracks().forEach(t => t.stop()); return new Blob(ch2, { type: mime.split(';')[0] }); } };
   };
   const playSeq = async p => {
-    const w = vxWin(p); v.pause(); v.currentTime = w.a;
+    const w = vxExp(p); v.pause(); v.currentTime = w.a;
     await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 4000); });
-    annLast = null; annHold = null; run.cur = 0; draw();
+    annLast = null; annHold = null; annFired.clear(); run.cur = 0; draw();
     try { await v.play(); } catch (e) { throw new Error('La lecture automatique a été refusée : relance l’export.'); }
-    await frames(() => { draw(); run.cur = Math.max(0, v.currentTime - w.a); return v.currentTime >= w.b || v.ended; });
+    await frames(() => { draw(); run.cur = Math.max(0, v.currentTime - w.a); return (v.currentTime >= w.b && !(annHold && v.paused)) || v.ended; });
     v.pause(); run.done += Math.max(0, w.b - w.a); run.cur = 0;
   };
   let err = '';

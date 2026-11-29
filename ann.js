@@ -22,7 +22,7 @@ function annFreezeTick(v, cv) {
   if (!v.paused) annHold = null;
   for (const id of [...annFired]) { const a = annList().find(x => x.id === id); if (!a || t < a.t0 - .05) annFired.delete(id); }
   if (v.paused) { if (annHold && annHold.until && performance.now() >= annHold.until) { annHold = null; v.play().catch(() => {}); } return; }
-  if (v.seeking || last === null || t < last || t - last > 1) return;
+  if (v.seeking || last === null || t < last || t - last > (S.exporting ? 5 : 1)) return;
   for (const a of annList()) {
     if (!a.freeze || annFired.has(a.id)) continue;
     if (last < a.t0 && t >= a.t0) {
