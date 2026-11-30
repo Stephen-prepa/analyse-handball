@@ -19,6 +19,13 @@ function vxAudio() {
 const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVisible()).slice().sort((a, b) => a.start - b.start);
 const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
 /* fenêtre réellement enregistrée : celle de la séquence, élargie pour ne pas perdre un arrêt sur image posé tout au bord */
+/* titre d'un export : phase · joueur · jeu · résultat (ex. « DEF − · #41 HUGO · Clermont 1 · But encaissé ») */
+const vxTitle = p => [
+  p.phase ? lab(S.settings.phases, p.phase, p.phaseLabel) : 'Situation',
+  p.pnum ? '#' + p.pnum + (p.pname ? ' ' + p.pname : '') : (p.pname || ''),
+  p.jeu ? lab(S.settings.jeux, p.jeu, p.jeuLabel) : '',
+  p.issue ? lab(S.settings.issues, p.issue, p.issueLabel) : ''
+].filter(Boolean).join(' · ');
 function vxExp(p) {
   const w = vxWin(p), cap = V().duration || Infinity; let a = w.a, b = w.b;
   annList().forEach(x => {
@@ -49,7 +56,7 @@ function vxDlg(onlyId) {
   openDlg(`<h2>Exporter en vidéo</h2>
     <p class="hint">Coche les séquences à préparer${!onlyId && f.length ? ' (liste selon le filtre choisi)' : ''}. Dessins et arrêts sur image inclus.</p>
     <div class="vx-tools"><button class="btn small" type="button" data-vx="all:1">Tout cocher</button><button class="btn small" type="button" data-vx="all:0">Tout décocher</button></div>
-    <div class="vx-list">${list.map(p => { const w = vxWin(p), on = onlyId ? p.id === onlyId : true; return `<label class="vx-row"><input type="checkbox" class="vx-ck" data-id="${esc(p.id)}" ${on ? 'checked' : ''}><i class="dot" style="background:${catColor(p.phase, p.phaseColor)}"></i><span><b>${esc(seqTitle(p))}</b>${p.pnum || p.pname ? ' · ' + esc(p.pnum ? '#' + p.pnum : p.pname) : ''}<small class="muted"> ${fmt(w.a)} · ${Math.round(w.b - w.a)} s${seqAnnN(p) ? ' · ✎' : ''}</small></span></label>`; }).join('')}</div>
+    <div class="vx-list">${list.map(p => { const w = vxWin(p), on = onlyId ? p.id === onlyId : true; return `<label class="vx-row"><input type="checkbox" class="vx-ck" data-id="${esc(p.id)}" ${on ? 'checked' : ''}><i class="dot" style="background:${catColor(p.phase, p.phaseColor)}"></i><span><b>${esc(vxTitle(p))}</b><small class="muted"> ${fmt(w.a)} · ${Math.round(w.b - w.a)} s${seqAnnN(p) ? ' · ✎' : ''}</small></span></label>`; }).join('')}</div>
     <p class="hint" id="vx-sum"></p>
     <div class="list-row"><label><input type="radio" name="vx-mode" value="montage" checked> Un seul montage, avec un titre avant chaque séquence</label></div>
     <div class="list-row"><label><input type="radio" name="vx-mode" value="separe"> Un fichier par séquence</label></div>
@@ -100,10 +107,11 @@ async function vxRun(mode, withSound, ids) {
   const card = (p, k) => {
     const w = vxWin(p); g.fillStyle = '#0B1522'; g.fillRect(0, 0, cw, ch); g.textAlign = 'center'; g.fillStyle = '#9AA8B6'; g.font = Math.round(ch / 22) + 'px sans-serif';
     g.fillText(k + ' / ' + list.length + '  ·  ' + fmtL(w.a), cw / 2, ch * .38);
-    g.fillStyle = '#fff'; g.font = 'bold ' + Math.round(ch / 11) + 'px sans-serif'; g.fillText(seqTitle(p), cw / 2, ch * .53, cw * .9);
+    g.fillStyle = '#fff'; const tt = vxTitle(p); let fs = Math.round(ch / 11); g.font = 'bold ' + fs + 'px sans-serif';
+    while (fs > 14 && g.measureText(tt).width > cw * .92) { fs -= 2; g.font = 'bold ' + fs + 'px sans-serif'; }
+    g.fillText(tt, cw / 2, ch * .53);
     g.fillStyle = '#9AA8B6'; g.font = Math.round(ch / 22) + 'px sans-serif';
-    const who = [p.pnum ? '#' + p.pnum : p.pname || '', p.issue ? lab(S.settings.issues, p.issue, p.issueLabel) : ''].filter(Boolean).join(' · ');
-    g.fillText(who, cw / 2, ch * .63, cw * .9); g.fillText('HBCCS · ' + m.adversaire + ' · ' + (m.date || ''), cw / 2, ch * .78, cw * .9);
+    g.fillText('HBCCS · ' + m.adversaire + ' · ' + (m.date || ''), cw / 2, ch * .70, cw * .9);
   };
   const mkRec = () => {
     const vs = cv.captureStream(30), st = new MediaStream([...vs.getVideoTracks(), ...(au ? au.dest.stream.getAudioTracks() : [])]), mr = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 4e6 }), ch2 = [];
@@ -140,7 +148,7 @@ async function vxRun(mode, withSound, ids) {
     } else {
       for (let i = 0; i < list.length && !run.cancel; i++) {
         run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = run.rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
-        if (!run.cancel) run.results.push({ name: base + '-seq' + String(i + 1).padStart(2, '0') + '-' + slug(seqTitle(list[i])).slice(0, 30) + '.' + ext, blob });
+        if (!run.cancel) run.results.push({ name: base + '-seq' + String(i + 1).padStart(2, '0') + '-' + slug(vxTitle(list[i])).slice(0, 60) + '.' + ext, blob });
       }
     }
   } catch (e) { err = e.message || String(e); }
