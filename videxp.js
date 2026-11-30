@@ -88,7 +88,9 @@ async function vxRun(mode, withSound, ids) {
   v.pause(); v.playbackRate = 1; S.exporting = true; prev.vol = v.volume; v.volume = 1;
   if (au) { v.muted = false; try { au.src.disconnect(au.ctx.destination); } catch (e) { } } else v.muted = true;
   let wl = null; try { wl = await navigator.wakeLock.request('screen'); } catch (e) { }
-  const base = slug((m.date || '') + '-' + m.adversaire + '-' + ((S.seqFilter || []).length ? (S.seqFilter || []).map(id => id === '__inc' ? 'a-completer' : id === '__ann' ? 'annotees' : lab(S.settings.phases, id, '')).join('-') : 'sequences'));
+  /* nom de fichier : le contenu d'abord, puis (à la fin) l'adversaire et la date */
+  const tail = slug(m.adversaire + '-' + (m.date || ''));
+  const what = slug((S.seqFilter || []).length ? (S.seqFilter || []).map(id => id === '__inc' ? 'a-completer' : id === '__ann' ? 'annotees' : lab(S.settings.phases, id, '')).join('-') : 'sequences');
 
   const ui = () => {
     const el = document.getElementById('vx-p'); if (!el) return;
@@ -144,11 +146,11 @@ async function vxRun(mode, withSound, ids) {
         run.k = i; card(list[i], i + 1); const t1 = performance.now(); await frames(() => { card(list[i], i + 1); return performance.now() - t1 > VX_CARD * 1000; });
         if (run.cancel) break; await playSeq(list[i]);
       }
-      const blob = await rec.stop(); if (!run.cancel) run.results.push({ name: base + '.' + ext, blob });
+      const blob = await rec.stop(); if (!run.cancel) run.results.push({ name: what + '-' + tail + '.' + ext, blob });
     } else {
       for (let i = 0; i < list.length && !run.cancel; i++) {
         run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = run.rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
-        if (!run.cancel) run.results.push({ name: base + '-seq' + String(i + 1).padStart(2, '0') + '-' + slug(vxTitle(list[i])).slice(0, 60) + '.' + ext, blob });
+        if (!run.cancel) run.results.push({ name: slug(vxTitle(list[i])).slice(0, 60) + '-seq' + String(i + 1).padStart(2, '0') + '-' + tail + '.' + ext, blob });
       }
     }
   } catch (e) { err = e.message || String(e); }
