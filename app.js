@@ -237,7 +237,7 @@ function renderJournal() {
     return `<div class="jr poss ${def ? 'def' : ''} ${p.id === S.seqSel ? 'sel' : ''}" data-pid="${p.id}" data-act="goto" data-t="${Math.max(0, p.start - 2)}">
       <span class="g">${gameLabel(m, p.start)}</span><span class="v mono">${fmtL(p.start)}</span>
       <span class="t" style="color:${catColor(p.phase, p.phaseColor)}"><i class="dot" style="background:${catColor(p.phase, p.phaseColor)}"></i>Possession · ${parts.map(esc).join(' · ')}${typeof seqAnnN === 'function' && seqAnnN(p) ? ` <span class="seq-an" title="Séquence annotée">✎ ${seqAnnN(p)}</span>` : ''}<small>${esc(sub)}${sub ? ' · ' : ''}${Math.round(p.end - p.start)} s de vidéo</small></span>
-      <span class="bt">${p.inc ? `<button class="btn small" type="button" data-act="rqresume" data-id="${p.id}">Compléter</button>` : ''}<button class="btn small" type="button" data-act="editposs" data-id="${p.id}">Modifier</button>
+      <span class="bt">${p.inc ? `<button class="btn small" type="button" data-act="rqresume" data-id="${p.id}">Compléter</button>` : ''}<button class="btn small" type="button" data-act="vxone" data-vx="ask:${p.id}" aria-label="Exporter cette séquence en vidéo">Exporter</button><button class="btn small" type="button" data-act="editposs" data-id="${p.id}">Modifier</button>
       <button class="btn small danger" type="button" data-act="delposs" data-id="${p.id}" aria-label="Supprimer">✕</button></span></div>`;
   }).join('');
   $('#journal').innerHTML = `<div class="jh"><div class="sect-h" style="margin:0">Journal · ${m.tags.length} actions · ${m.possessions.length} possessions</div>
