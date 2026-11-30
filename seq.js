@@ -9,7 +9,13 @@ const seqWin = p => ({ a: Math.max(0, p.start - (p.offS || 0)), b: p.end + (p.of
 const seqList = () => (S.m ? S.m.possessions : []);
 /* filtre des séquences du bas : par catégorie du marquage rapide (ou « à compléter ») */
 /* nombre de dessins (annotations) rattachés à une séquence */
-const seqAnnN = p => { const w = seqWin(p), l = ((S.m && S.m.ann) || []).filter(a => a.sid === p.id || (a.t0 >= w.a && a.t0 <= w.b)), n = l.filter(a => a.type !== 'joueur').length; return n || (l.length ? 1 : 0); };
+/* à qui appartient un dessin : à la séquence où il a été posé, à celle dont la fenêtre le contient, ou (dessin « orphelin », sans séquence) à la séquence toute proche (4 s) */
+const annOwns = (p, a) => {
+  if (a.sid === p.id) return true;
+  const w = seqWin(p); if (a.t0 >= w.a && a.t0 <= w.b) return true;
+  return !seqList().some(q => q.id === a.sid) && a.t0 >= w.a - 4 && a.t0 <= w.b + 4;
+};
+const seqAnnN = p => { const l = ((S.m && S.m.ann) || []).filter(a => annOwns(p, a)), n = l.filter(a => a.type !== 'joueur').length; return n || (l.length ? 1 : 0); };
 const seqVisible = () => { const f = S.seqFilter || [], l = seqList(); return f.length ? l.filter(p => f.includes(p.phase) || (f.includes('__inc') && p.inc) || (f.includes('__ann') && seqAnnN(p) > 0)) : l; };
 const catColor = (id, snap) => { const p = id && byId(S.settings.phases, id); return (p && p.color) || snap || '#9AA8B6'; };
 const seqTitle = p => [p.phase ? lab(S.settings.phases, p.phase, p.phaseLabel) : 'Situation', p.jeu ? lab(S.settings.jeux, p.jeu, p.jeuLabel) : ''].filter(Boolean).join(' · ');

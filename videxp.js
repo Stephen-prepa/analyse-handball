@@ -20,13 +20,15 @@ const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVis
 const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
 /* fenêtre réellement enregistrée : celle de la séquence, élargie pour ne pas perdre un arrêt sur image posé tout au bord */
 function vxExp(p) {
-  const w = vxWin(p); let a = w.a, b = w.b;
+  const w = vxWin(p), cap = V().duration || Infinity; let a = w.a, b = w.b;
   annList().forEach(x => {
-    if (!x.freeze || x.type === 'joueur' || x.type === 'espace' || !(x.sid === p.id || (x.t0 >= w.a && x.t0 <= w.b))) return;
-    if (x.t0 < w.a + .3 && x.t0 >= w.a - 3) a = Math.min(a, Math.max(0, x.t0 - .3));
-    if (x.t0 > w.b - .3 && x.t0 <= w.b + 3) b = Math.max(b, x.t0 + .1);
+    if (x.type === 'joueur' || x.type === 'espace' || !annOwns(p, x)) return;
+    const shows = (x.freeze && !x.follow) ? 0 : Math.max(0, x.t1 - x.t0); /* temps pendant lequel le dessin reste affiché en lecture (un arrêt sur image n'existe que pendant l'arrêt) */
+    if (x.t0 < w.a + .3 && x.t0 >= w.a - 4) a = Math.min(a, Math.max(0, x.t0 - .3));
+    if (x.t0 > w.b - .3 && x.t0 <= w.b + 4) b = Math.max(b, x.t0 + .1 + Math.min(shows, 4));
+    else if (x.t0 <= w.b && shows) b = Math.max(b, Math.min(x.t0 + shows, w.b + 4));
   });
-  return { a, b: Math.min(b, V().duration || b) };
+  return { a, b: Math.min(b, cap) };
 }
 const vxLen = l => l.reduce((s, p) => { const w = vxWin(p); return s + Math.max(0, w.b - w.a); }, 0);
 const vxFmt = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s' : s + ' s'; };
@@ -108,20 +110,28 @@ async function vxRun(mode, withSound, ids) {
     mr.ondataavailable = e => { if (e.data && e.data.size) ch2.push(e.data); };
     const stopped = new Promise(r => { mr.onstop = r; });
     mr.start();
-    return { stop: async () => { if (mr.state !== 'inactive') mr.stop(); await stopped; vs.getTracks().forEach(t => t.stop()); return new Blob(ch2, { type: mime.split(';')[0] }); } };
+    return { pause: () => { if (mr.state === 'recording') mr.pause(); }, resume: () => { if (mr.state === 'paused') mr.resume(); }, stop: async () => { if (mr.state !== 'inactive') mr.stop(); await stopped; vs.getTracks().forEach(t => t.stop()); return new Blob(ch2, { type: mime.split(';')[0] }); } };
   };
   const playSeq = async p => {
     const w = vxExp(p); v.pause(); v.currentTime = w.a;
     await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 4000); });
     annLast = null; annHold = null; annFired.clear(); run.cur = 0; draw();
     try { await v.play(); } catch (e) { throw new Error('La lecture automatique a été refusée : relance l’export.'); }
+    run.playing = true;
     await frames(() => { draw(); run.cur = Math.max(0, v.currentTime - w.a); return (v.currentTime >= w.b && !(annHold && v.paused)) || v.ended; });
-    v.pause(); run.done += Math.max(0, w.b - w.a); run.cur = 0;
+    run.playing = false; v.pause(); run.done += Math.max(0, w.b - w.a); run.cur = 0;
   };
+  /* si on quitte l'écran (autre fenêtre, verrouillage) le navigateur arrête le dessin : on met tout en pause et on reprend au retour, sans trou ni coupure */
+  const onVis = () => {
+    if (!VX.run) return;
+    if (document.hidden) { v.pause(); try { run.rec && run.rec.pause(); } catch (e) { } }
+    else { try { run.rec && run.rec.resume(); } catch (e) { } if (run.playing && !annHold) v.play().catch(() => { }); }
+  };
+  document.addEventListener('visibilitychange', onVis);
   let err = '';
   try {
     if (mode === 'montage') {
-      card(list[0], 1); const rec = mkRec();
+      card(list[0], 1); const rec = run.rec = mkRec();
       for (let i = 0; i < list.length && !run.cancel; i++) {
         run.k = i; card(list[i], i + 1); const t1 = performance.now(); await frames(() => { card(list[i], i + 1); return performance.now() - t1 > VX_CARD * 1000; });
         if (run.cancel) break; await playSeq(list[i]);
@@ -129,12 +139,12 @@ async function vxRun(mode, withSound, ids) {
       const blob = await rec.stop(); if (!run.cancel) run.results.push({ name: base + '.' + ext, blob });
     } else {
       for (let i = 0; i < list.length && !run.cancel; i++) {
-        run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
+        run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = run.rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
         if (!run.cancel) run.results.push({ name: base + '-seq' + String(i + 1).padStart(2, '0') + '-' + slug(seqTitle(list[i])).slice(0, 30) + '.' + ext, blob });
       }
     }
   } catch (e) { err = e.message || String(e); }
-  clearInterval(tick); if (wl) { try { wl.release(); } catch (e) { } }
+  document.removeEventListener('visibilitychange', onVis); clearInterval(tick); if (wl) { try { wl.release(); } catch (e) { } }
   v.pause(); v.muted = prev.muted; v.volume = prev.vol; v.playbackRate = prev.rate; if (au) { try { au.src.connect(au.ctx.destination); } catch (e) { } } try { v.currentTime = prev.t; } catch (e) { } S.exporting = false; annHold = null; annLast = null;
   const cancelled = run.cancel; VX.run = null; VX.last = run.results;
   if (cancelled && !err) { closeDlg(); toast('Export annulé.', 2500); return; }
