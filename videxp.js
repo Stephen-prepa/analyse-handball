@@ -19,13 +19,14 @@ function vxAudio() {
 const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVisible()).slice().sort((a, b) => a.start - b.start);
 const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
 /* fenêtre réellement enregistrée : celle de la séquence, élargie pour ne pas perdre un arrêt sur image posé tout au bord */
-/* titre d'un export : phase · joueur · jeu · résultat (ex. « DEF − · #41 HUGO · Clermont 1 · But encaissé ») */
+/* titre d'un export : Action - joueur - issue (puis, pour le nom de fichier : équipe adverse - date j/m/a) */
 const vxTitle = p => [
   p.phase ? lab(S.settings.phases, p.phase, p.phaseLabel) : 'Situation',
   p.pnum ? '#' + p.pnum + (p.pname ? ' ' + p.pname : '') : (p.pname || ''),
-  p.jeu ? lab(S.settings.jeux, p.jeu, p.jeuLabel) : '',
   p.issue ? lab(S.settings.issues, p.issue, p.issueLabel) : ''
-].filter(Boolean).join(' · ');
+].filter(Boolean).join(' - ');
+const vxDate = d => { const t = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return t ? t[3] + '/' + t[2] + '/' + t[1] : (d || ''); };
+const vxMatchTxt = m => [m.adversaire, vxDate(m.date)].filter(Boolean).join(' - ');
 function vxExp(p) {
   const w = vxWin(p), cap = V().duration || Infinity; let a = w.a, b = w.b;
   annList().forEach(x => {
@@ -89,7 +90,7 @@ async function vxRun(mode, withSound, ids) {
   if (au) { v.muted = false; try { au.src.disconnect(au.ctx.destination); } catch (e) { } } else v.muted = true;
   let wl = null; try { wl = await navigator.wakeLock.request('screen'); } catch (e) { }
   /* nom de fichier : le contenu d'abord, puis (à la fin) l'adversaire et la date */
-  const tail = slug(m.adversaire + '-' + (m.date || ''));
+  const tail = slug(vxMatchTxt(m));
   const what = slug((S.seqFilter || []).length ? (S.seqFilter || []).map(id => id === '__inc' ? 'a-completer' : id === '__ann' ? 'annotees' : lab(S.settings.phases, id, '')).join('-') : 'sequences');
 
   const ui = () => {
@@ -113,7 +114,7 @@ async function vxRun(mode, withSound, ids) {
     while (fs > 14 && g.measureText(tt).width > cw * .92) { fs -= 2; g.font = 'bold ' + fs + 'px sans-serif'; }
     g.fillText(tt, cw / 2, ch * .53);
     g.fillStyle = '#9AA8B6'; g.font = Math.round(ch / 22) + 'px sans-serif';
-    g.fillText('HBCCS · ' + m.adversaire + ' · ' + (m.date || ''), cw / 2, ch * .70, cw * .9);
+    g.fillText(vxMatchTxt(m), cw / 2, ch * .70, cw * .9);
   };
   const mkRec = () => {
     const vs = cv.captureStream(30), st = new MediaStream([...vs.getVideoTracks(), ...(au ? au.dest.stream.getAudioTracks() : [])]), mr = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 4e6 }), ch2 = [];
@@ -150,7 +151,7 @@ async function vxRun(mode, withSound, ids) {
     } else {
       for (let i = 0; i < list.length && !run.cancel; i++) {
         run.k = i; v.currentTime = vxWin(list[i]).a; draw(); const rec = run.rec = mkRec(); await playSeq(list[i]); const blob = await rec.stop();
-        if (!run.cancel) run.results.push({ name: slug(vxTitle(list[i])).slice(0, 60) + '-seq' + String(i + 1).padStart(2, '0') + '-' + tail + '.' + ext, blob });
+        if (!run.cancel) run.results.push({ name: slug(vxTitle(list[i])).slice(0, 60) + '-' + tail + '-seq' + String(i + 1).padStart(2, '0') + '.' + ext, blob });
       }
     }
   } catch (e) { err = e.message || String(e); }
