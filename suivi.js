@@ -1,0 +1,397 @@
+'use strict';
+/* Suivi automatique des joueurs : les ancres « Joueur » suivent le joueur pendant la lecture.
+   Le calcul se fait sur l'appareil (module track.js, rien n'est envoyé). Ici : panneau, réglages,
+   écriture des positions dans les ancres, arrêt immédiat, correction et reprise. */
+const SV_TOL = { 1: 'Très strict', 2: 'Strict', 3: 'Normal', 4: 'Souple', 5: 'Très souple' };
+const SV_TNOTE = {
+  1: 'S’arrête au moindre doute. Utile quand les joueurs sont très serrés, mais tu devras corriger souvent.',
+  2: 'S’arrête facilement : peu de risque de se tromper de joueur.',
+  3: 'Réglage de départ : bon équilibre entre arrêts et erreurs.',
+  4: 'S’arrête moins souvent mais accepte plus de doutes : surveille la traînée pointillée.',
+  5: 'Ne s’arrête presque jamais : l’ancre peut passer sur un autre joueur sans le dire.'
+};
+const SV_ZONE = { S: 'Petite', M: 'Moyenne', L: 'Grande' };
+const SV_WHY = {
+  low: 'Confiance trop basse : le joueur est masqué, flou ou sorti du cadre.',
+  amb: 'Deux joueurs se ressemblent : l’app préfère s’arrêter plutôt que de choisir au hasard.',
+  edge: 'L’ancre est arrivée au bord de l’image.',
+  id: 'Ce n’est plus le même joueur qu’au départ.'
+};
+const SV = { run: null, sess: null, raw: {}, ui: 0 };
+const svdec = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
+const svT = t => fmt(t) + ',' + Math.floor((Math.max(0, t) % 1) * 10);
+const svCap = x => Math.min(x, V().duration || x);
+
+/* état du panneau (propre au match ouvert) */
+const svSt = () => {
+  const a = A(), id = S.m && S.m.id;
+  if (!a.sv || a.sv.mid !== id) a.sv = { mid: id, state: 'idle', set: false, lost: null, done: null, err: '' };
+  return a.sv;
+};
+/* réglages enregistrés avec les autres réglages de l'app */
+const svCfg = () => Object.assign({ tol: 3, zone: 'M', dur: 7 }, (S.settings && S.settings.suivi) || {});
+function svSetCfg(k, v) { S.settings.suivi = Object.assign(svCfg(), { [k]: v }); try { saveSettings(); } catch (e) { } }
+/* ancres visibles à l'instant t */
+const svAncs = t => annList().filter(a => a.type === 'joueur' && t >= a.t0 - .06 && t <= a.t1 + .06);
+/* le suivi est-il possible avec cette vidéo ? (renvoie la raison sinon) */
+function svCan() {
+  if (typeof TRK === 'undefined' || !TRK.run) return 'Le module de suivi n’est pas chargé : ferme et rouvre l’app.';
+  if (!S.m || !S.videoReady) return 'Choisis d’abord la vidéo du match.';
+  if (S.exporting) return 'Un export vidéo est en cours : attends sa fin.';
+  if (S.linkTry && !S.linkTry.cors) return 'Cette vidéo est lue depuis un lien que le site protège : l’app ne peut pas lire l’image pour la suivre. Ouvre-la depuis un fichier de l’appareil, ou depuis Google Drive avec ta clé Google (Réglages › Vidéo depuis un lien).';
+  return '';
+}
+/* l'image affichée est-elle dans une zone déjà suivie ? 'end' = tout au bout (on peut poursuivre), 'in' = au milieu (on peut reprendre ici) */
+function svCtx(ancs, t) {
+  let c = null;
+  ancs.forEach(a => ((a.trk && a.trk.r) || []).forEach(r => {
+    if (t < r[0] - .05 || t > r[1] + .05) return;
+    const k = Math.abs(t - r[1]) < .15 ? 'end' : (t > r[0] + .05 && t < r[1]) ? 'in' : null;
+    if (k === 'in' || (k === 'end' && c !== 'in')) c = k;
+  }));
+  return c;
+}
+
+/* ---- positions : lissage léger puis allègement (on ne garde que les points utiles) ---- */
+function svSmooth(p) {
+  const n = p.length, o = p.map(q => ({ t: q.t, x: q.x, y: q.y }));
+  if (n < 5) return o;
+  const W = [1, 2, 3, 2, 1];
+  for (let i = 2; i < n - 2; i++) {
+    let sx = 0, sy = 0, sw = 0;
+    for (let k = -2; k <= 2; k++) { const w = W[k + 2]; sx += p[i + k].x * w; sy += p[i + k].y * w; sw += w; }
+    o[i].x = sx / sw; o[i].y = sy / sw;
+  }
+  return o;
+}
+function svThin(p, eps, asp) {
+  const n = p.length; if (n < 3) return p.slice();
+  const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const stack = [[0, n - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); if (b - a < 2) continue;
+    const P0 = p[a], P1 = p[b], dt = (P1.t - P0.t) || 1e-6; let md = -1, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const k = (p[i].t - P0.t) / dt, qx = P0.x + (P1.x - P0.x) * k, qy = P0.y + (P1.y - P0.y) * k, d = Math.hypot(p[i].x - qx, (p[i].y - qy) * asp);
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > eps || (P1.t - P0.t > .8)) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  return p.filter((_, i) => keep[i]);
+}
+
+/* ---- lancement ---- */
+function svStart(resume) {
+  const v = V(), st = svSt(), cfg = svCfg(), why = svCan();
+  if (S.tracking) return;
+  if (why) { st.err = why; toast(why, 5000); renderAnnTools(); return; }
+  v.pause(); S.playWin = null; if (S.pl) { try { plStop(); } catch (e) { } }
+  const t = v.currentTime;
+  let sess = resume ? SV.sess : null, ancs;
+  if (sess) ancs = sess.ids.map(annById).filter(a => a && t >= a.t0 - .06 && t <= a.t1 + .06);
+  else ancs = svAncs(t);
+  if (!ancs.length) { toast('Pose d’abord des ancres sur l’image (outil « Joueur »), puis lance le suivi.', 4500); return; }
+  let dur = cfg.dur;
+  if (sess) {
+    /* reprise après correction : on garde la durée prévue au départ (réglable), sans en redonner de nouvelles */
+    dur = Math.max(1, sess.t0 + cfg.dur - t);
+    ancs.forEach(a => { const g = sess.ghost[a.id], p = pjPos(a, t); if (g && Math.hypot(p.x - g.x, p.y - g.y) > .004) { sess.fixes++; sess.fx[a.id] = (sess.fx[a.id] || 0) + 1; (a.trk = a.trk || { r: [], fx: [] }).fx.push(t); } });
+  } else {
+    annPush(); const un = A().undo;
+    sess = SV.sess = { t0: t, ids: [], snap: un[un.length - 1], undoLen: un.length - 1, base: {}, conf: {}, trail: {}, ghost: {}, fixes: 0, fx: {}, t1o: {} };
+    ancs.forEach(a => { sess.t1o[a.id] = a.t1; });
+  }
+  sess.plan = cfg.dur; sess.tol = cfg.tol; sess.zone = cfg.zone; sess.t = t; sess.tStart = t; sess.ids = ancs.map(a => a.id); sess.prev = { muted: v.muted };
+  SV.raw = {};
+  ancs.forEach(a => {
+    const p = pjPos(a, t);
+    a.kf = a.kf.filter(k => k.t < t - .02); a.kf.push({ t, x: p.x, y: p.y }); a.t0 = Math.min(a.t0, a.kf[0].t); a.t1 = Math.max(a.t1, svCap(t + dur + 1));
+    sess.base[a.id] = a.kf.slice(); SV.raw[a.id] = [{ t, x: p.x, y: p.y }];
+    (sess.trail[a.id] = sess.trail[a.id] || []).push({ t, x: p.x, y: p.y });
+    a.trk = a.trk || { r: [], fx: [] };
+    a.trk.r = a.trk.r.map(r => [r[0], Math.min(r[1], t)]).filter(r => r[1] - r[0] > .05); a.trk.fx = a.trk.fx.filter(f => f <= t + .02);
+  });
+  const st0 = A(); st0.sel = null;
+  S.tracking = true; document.body.classList.add('trk-on'); annHold = null; annLast = null;
+  st.state = 'run'; st.lost = null; st.done = null; st.err = ''; st.set = false;
+  renderAnnTools();
+  const items = ancs.map(a => { const q = a.kf[a.kf.length - 1]; return { id: a.id, x: q.x, y: q.y }; });
+  const r = TRK.run(v, items, { tol: cfg.tol, zone: cfg.zone, dur, rate: .5 }, { frame: svFrame, stop: svFinish });
+  if (S.tracking) SV.run = r;
+}
+function svFrame(t, res) {
+  const sess = SV.sess; if (!sess) return;
+  if (!S.m || S.view !== 'match') { if (SV.run) SV.run.stop(); return; }
+  sess.t = t;
+  res.forEach(r => {
+    const a = annById(r.id); if (!a || !SV.raw[r.id]) return;
+    const pt = { t, x: r.x, y: r.y }; SV.raw[r.id].push(pt); a.kf.push(pt); sess.conf[r.id] = r.score; sess.trail[r.id].push(pt);
+  });
+}
+/* range les positions d'une ancre : lissage, allègement, zone suivie (pour la frise) */
+function svCommit(a, sess, isGhost) {
+  const raw = SV.raw[a.id] || [], base = sess.base[a.id] || a.kf, good = isGhost ? raw.slice(0, -1) : raw;
+  if (!good.length) return;
+  const v = V(), asp = (v.videoHeight || 9) / (v.videoWidth || 16);
+  const th = svThin(svSmooth(good), .0012, asp);
+  a.kf = base.concat(th.slice(1));
+  const tGood = good[good.length - 1].t, tStart = sess.tStart;
+  if (isGhost) { const g = raw[raw.length - 1]; a.kf.push({ t: g.t, x: g.x, y: g.y }); sess.ghost[a.id] = { t: g.t, x: g.x, y: g.y }; }
+  a.t0 = Math.min(a.t0, a.kf[0].t);
+  a.t1 = Math.max(sess.t1o[a.id] != null ? sess.t1o[a.id] : a.t1, svCap(a.kf[a.kf.length - 1].t + 1));
+  a.trk = a.trk || { r: [], fx: [] };
+  if (tGood - tStart > .05) {
+    const r = a.trk.r, last = r[r.length - 1];
+    if (last && tStart - last[1] < .15) last[1] = tGood; else r.push([tStart, tGood]);
+  }
+}
+function svFinish(info) {
+  const st = svSt(), sess = SV.sess, v = V(); SV.run = null;
+  S.tracking = false; document.body.classList.remove('trk-on');
+  if (!sess) { st.state = 'idle'; return; }
+  try { v.muted = sess.prev.muted; v.playbackRate = SPEEDS[S.speedIdx]; } catch (e) { }
+  annLast = null; annHold = null;
+  const lostIds = [];
+  if (info.reason === 'lost' && info.results) {
+    info.results.forEach(r => {
+      if (!SV.raw[r.id]) return;
+      SV.raw[r.id].push({ t: info.t, x: r.x, y: r.y }); sess.conf[r.id] = r.score;
+      if (!r.ok) lostIds.push(r.id);
+    });
+  }
+  const tracked = sess.ids.some(id => (SV.raw[id] || []).length >= 3) || (info.reason === 'lost' && lostIds.length);
+  if (!tracked && info.reason !== 'lost') {
+    /* rien n'a été suivi : on remet tout comme avant */
+    svCancel(true); st.err = info.reason === 'error' ? (info.why || 'Le suivi n’a pas pu démarrer.') : info.reason === 'end' ? 'Il n’y a plus d’image à suivre : la vidéo est arrivée à sa fin. Place-toi plus tôt dans la vidéo.' : 'Le suivi a été arrêté avant la première image.';
+    renderAnnTools(); return;
+  }
+  sess.ids.forEach(id => { const a = annById(id); if (a) svCommit(a, sess, lostIds.includes(id)); });
+  if (info.reason === 'lost' && lostIds.length) {
+    const sc = {}; (info.results || []).forEach(r => { sc[r.id] = r.score; });
+    const am = {}; (info.results || []).forEach(r => { am[r.id] = r.amb; });
+    st.state = 'lost'; st.lost = { ids: lostIds, why: info.why || 'low', t: info.t, score: sc, amb: am };
+    try { v.currentTime = info.t; } catch (e) { }
+    A().sel = annById(lostIds[0]) || null;
+    annSave(); renderAnnTools(); return;
+  }
+  let note = '';
+  if (info.reason === 'user') note = 'Arrêté par toi à ' + svT(info.t) + '.';
+  else if (info.reason === 'error') note = (info.why || 'Le suivi s’est arrêté.');
+  else if (info.reason === 'end') note = 'Fin de la vidéo.';
+  svDone(note);
+}
+/* fin d'un suivi : on prolonge les dessins attachés pour qu'ils restent affichés tant que l'ancre est suivie */
+function svExtend(tEnd, ids) {
+  let n = 0;
+  annList().forEach(d => {
+    if (d.type === 'joueur') { if (ids.includes(d.id)) d.t1 = Math.max(d.t1, svCap(tEnd + 1)); return; }
+    const fs = d.type === 'espace' ? [d.p1, d.p2] : (d.follow ? [d.follow] : []);
+    const hit = fs.some(id => { const f = annById(id); return ids.includes(id) || (f && f.type === 'espace' && (ids.includes(f.p1) || ids.includes(f.p2))); });
+    if (hit && d.t1 < tEnd) { d.t1 = tEnd; n++; }
+  });
+  return n;
+}
+function svDone(note) {
+  const st = svSt(), sess = SV.sess; if (!sess) return;
+  const ids = sess.ids.filter(id => annById(id));
+  const tEnd = Math.max(sess.t0, ...ids.map(id => { const a = annById(id); return a.kf[a.kf.length - 1].t; }));
+  const ext = svExtend(tEnd, ids);
+  st.state = 'done'; st.lost = null; st.done = { dur: tEnd - sess.t0, n: ids.length, fixes: sess.fixes, ext, tEnd, note: note || '' };
+  annSave(); renderAnnTools();
+}
+/* « Terminer ici » : on garde ce qui a été suivi, l'ancre perdue reste sur sa dernière bonne position */
+function svEndHere() {
+  const st = svSt(), sess = SV.sess; if (!sess || !st.lost) return;
+  st.lost.ids.forEach(id => {
+    const a = annById(id), g = sess.ghost[id]; if (!a || !g || a.kf.length < 2) return;
+    const q = a.kf[a.kf.length - 1];
+    if (Math.abs(q.t - g.t) < .02 && Math.hypot(q.x - g.x, q.y - g.y) < .004) a.kf.pop();
+  });
+  svDone('Terminé ici : ' + st.lost.ids.map(id => { const a = annById(id); return a ? annName(a) : ''; }).join(', ') + ' perdu à ' + svT(st.lost.t) + '.');
+}
+/* « Annuler » : tout redevient comme avant le suivi */
+function svCancel(silent) {
+  const st = svSt(), sess = SV.sess, a0 = A();
+  if (!sess) { st.state = 'idle'; return; }
+  S.m.ann = JSON.parse(sess.snap); a0.undo.length = Math.min(a0.undo.length, sess.undoLen); a0.sel = null;
+  try { V().currentTime = sess.t0; } catch (e) { }
+  SV.sess = null; SV.raw = {}; st.state = 'idle'; st.lost = null; st.done = null;
+  annSave(); renderAnnTools();
+  if (!silent) toast('Suivi annulé : les ancres sont revenues comme avant.', 3000);
+}
+/* « ↶ Annuler » (annulation générale) est remonté jusqu'avant le suivi : le compte rendu n'a plus de sens */
+function svUndone() {
+  const sess = SV.sess, st = svSt(); if (!sess || S.tracking) return;
+  if (A().undo.length <= sess.undoLen) { SV.sess = null; SV.raw = {}; st.state = 'idle'; st.lost = null; st.done = null; }
+}
+function svAbort() { if (S.tracking && SV.run) SV.run.stop(); }
+
+/* ---- panneau ---- */
+function svRow(a, st, thr) {
+  const sess = SV.sess, lost = st.state === 'lost' && st.lost && st.lost.ids.includes(a.id);
+  let pct = sess && sess.conf[a.id] != null ? Math.round(sess.conf[a.id] * 100) : null;
+  if (lost && st.lost.score[a.id] != null) pct = Math.round(st.lost.score[a.id] * 100);
+  let stx = 'prête';
+  if (st.state === 'run') stx = pct == null ? '…' : pct + ' %';
+  else if (st.state === 'lost') stx = lost ? (pct == null ? '' : pct + ' % · ') + 'perdu' : (pct == null ? 'ok' : pct + ' %');
+  else if (st.state === 'done') { const n = (sess && sess.fx[a.id]) || 0; stx = 'suivi OK' + (n ? ' · ' + n + ' correction' + (n > 1 ? 's' : '') : ''); }
+  const red = lost || (pct != null && pct < thr);
+  const bar = (st.state === 'run' || st.state === 'lost') ? `<span class="trk-cb"><i class="trk-cf" id="trk-c-${a.id}" style="width:${pct || 0}%;background:${red ? '#FF4D4D' : 'var(--green)'}"></i><i class="trk-cm" style="left:${thr}%"></i></span>` : '';
+  return `<div class="trk-ar"><i class="trk-d" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i><span>${esc(annName(a))}</span>${bar}<span class="trk-s ${lost ? 'bad' : ''}" id="trk-s-${a.id}">${esc(stx)}</span></div>`;
+}
+function svSettings(cfg) {
+  const o = TRK.TOL[cfg.tol];
+  return `<div class="trk-set">
+    <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}">${n} · ${SV_TOL[n]}</button>`).join('')}</div>
+    <ul class="trk-ul"><li>La ressemblance avec le joueur descend sous ${Math.round(o.thr * 100)} %</li><li>Deux joueurs se ressemblent à moins de ${Math.round(o.amb * 100)} points près</li><li>L’ancre saute de plus de ${String(o.jump).replace('.', ',')} fois la taille de la zone en une image</li></ul>
+    <div class="trk-hint">${SV_TNOTE[cfg.tol]}</div>
+    <div class="ann-row"><span class="ann-l">Zone autour du joueur</span>${['S', 'M', 'L'].map(z => `<button class="btn small ${cfg.zone === z ? 'primary' : ''}" type="button" data-trk="zone:${z}">${SV_ZONE[z]}</button>`).join('')}</div>
+    <div class="trk-hint">Petite : le maillot seul, plus précis quand les joueurs sont serrés. Grande : plus stable si le joueur tourne, mais peut accrocher un voisin.</div>
+    <div class="ann-row"><span class="ann-l">Durée maximale</span><button class="btn small" type="button" data-trk="dur:-1" aria-label="Moins de durée">−</button><b class="trk-big">${cfg.dur} s</b><button class="btn small" type="button" data-trk="dur:1" aria-label="Plus de durée">+</button></div>
+    <div class="trk-hint">De 4 à 15 s. Au-delà de 6 à 7 s il y a plus de risques de croisements : « Poursuivre » enchaîne par morceaux, en vérifiant à chaque fois. La vidéo avance au ralenti pendant le suivi (vitesse automatique, son coupé).</div>
+  </div>`;
+}
+function svHtml() { try { return svHtml0(); } catch (e) { console.error(e); return ''; } }
+function svHtml0() {
+  if (typeof TRK === 'undefined') return '';
+  const a0 = A(), st = svSt(), cfg = svCfg(), v = V(), t = v.currentTime || 0, sess = SV.sess; SV.sig = svSig();
+  const ancs = st.state === 'idle' ? svAncs(t) : [], ids = st.state === 'idle' ? ancs.map(a => a.id) : (sess ? sess.ids.filter(id => annById(id)) : []);
+  if (st.state === 'idle' && !ids.length && a0.tool !== 'joueur' && a0.tool !== 'espace') return '';
+  const o = TRK.TOL[cfg.tol], thr = Math.round(o.thr * 100);
+  const pill = st.state === 'run' ? 'en cours' : st.state === 'lost' ? 'arrêté' : st.state === 'done' ? 'terminé' : (ids.length ? ids.length + ' ancre' + (ids.length > 1 ? 's' : '') : 'aucune ancre');
+  const sum = 'Tolérance ' + cfg.tol + ' · ' + SV_TOL[cfg.tol] + ' · zone ' + cfg.zone + ' · ' + cfg.dur + ' s maximum · vitesse automatique';
+  let h = `<div class="trk-box"><div class="trk-h"><span>Suivi automatique</span><span class="trk-pill">${pill}</span></div>`;
+  h += ids.map(id => svRow(annById(id), st, thr)).join('');
+  if (st.state === 'idle') {
+    const why = svCan(), ctx = svCtx(ancs, t), q = annSeqAt(t), tracked = annList().some(a => a.trk && a.trk.r && a.trk.r.length);
+    if (!ids.length) h += '<div class="trk-hint">Touche un joueur pour poser une ancre (outil « Joueur »). Pour un espace : outil « Espace », puis touche deux ancres.</div>';
+    if (st.err) h += `<div class="trk-ko"><b>Suivi impossible</b>${esc(st.err)}</div>`;
+    else if (why && ids.length) h += `<div class="trk-ko"><b>Suivi indisponible sur cette vidéo</b>${esc(why)}</div>`;
+    const lab = ctx === 'end' ? 'Poursuivre +' + cfg.dur + ' s' : ctx === 'in' ? 'Reprendre ici' : 'Suivre ' + cfg.dur + ' s';
+    h += `<div class="ann-row">${ids.length && !why ? `<button class="btn primary big" type="button" data-trk="go">▶ ${lab}</button>` : ''}<button class="btn big" type="button" data-trk="set">Réglages</button>${q && tracked ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
+    if (ctx === 'in') h += '<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Remets l’ancre sur le bon joueur sur cette image, puis « Reprendre ici » : tout ce qui suit est refait.</div>';
+    h += `<div class="trk-hint">${sum}</div>`;
+    if (st.set) h += svSettings(cfg);
+  } else if (st.state === 'run') {
+    h += `<div class="trk-prog"><i id="trk-pf"></i></div><div class="ann-row"><b class="trk-t" id="trk-pt">0,0 s / ${svdec(sess ? sess.plan : cfg.dur)} s</b><span class="grow"></span><button class="btn danger big" type="button" data-trk="stop">Arrêter</button></div>
+      <div class="trk-hint">La vidéo avance au ralenti. L’app s’arrête toute seule dès qu’elle n’est plus sûre d’un joueur.</div>`;
+  } else if (st.state === 'lost' && st.lost) {
+    const L = st.lost, names = L.ids.map(id => { const a = annById(id); return a ? annName(a) : ''; }).filter(Boolean).join(' · '), main = L.ids[0], sc = L.score[main], am = L.amb && L.amb[main];
+    const short = names.replace(/Joueur /g, '');
+    h += `<div class="trk-ko"><b>Contact perdu : ${esc(L.ids.length > 1 ? 'Joueurs ' + short : names)}</b>${esc(SV_WHY[L.why] || SV_WHY.low)}${L.why === 'amb' && am != null ? ' Écart de ressemblance avec l’autre joueur : ' + Math.max(0, Math.round(am * 100)) + ' point' + (Math.round(am * 100) > 1 ? 's' : '') + ' (il en faut au moins ' + Math.round(o.amb * 100) + ').' : (sc != null ? ' Confiance ' + Math.round(sc * 100) + ' % (seuil ' + thr + ' %).' : '')}</div>
+      <ol class="trk-ol"><li>Vérifie que chaque ancre est sur son joueur et glisse celle qui ne l’est pas (${esc(short)}) sur cette même image. Si tu avances la vidéo d’abord, remets-les toutes.</li><li>Appuie sur « Reprendre » : le suivi repart de ce point.</li></ol>
+      <div class="ann-row"><button class="btn primary big" type="button" data-trk="resume">Reprendre</button><button class="btn big" type="button" data-trk="endhere">Terminer ici</button><button class="btn danger big" type="button" data-trk="cancel">Annuler</button></div>
+      <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}" title="${SV_TOL[n]}">${n}</button>`).join('')}<span class="trk-hint" style="flex:1 1 140px">${SV_TOL[cfg.tol]} — tu peux la changer avant de reprendre.</span></div>`;
+  } else if (st.state === 'done' && st.done) {
+    const D = st.done, q = annSeqAt(t);
+    h += `<div class="trk-ok"><b>Suivi terminé</b>${svdec(D.dur)} s · ${D.n} ancre${D.n > 1 ? 's' : ''} · ${D.fixes} correction${D.fixes > 1 ? 's' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>`;
+    h += `<div class="trk-hint">${D.ext ? 'Les ' + D.ext + ' dessin' + (D.ext > 1 ? 's' : '') + ' attaché' + (D.ext > 1 ? 's' : '') + ' ont été prolongés jusqu’à ' + svT(D.tEnd) + ' (↶ Annuler pour revenir). ' : ''}Les dessins attachés (ligne « Suit ») et les espaces suivent maintenant les joueurs en lecture normale, et dans l’export vidéo.</div>`;
+    h += `<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Place-toi sur l’image où ça dérape, remets l’ancre sur le bon joueur, puis « Reprendre ici » : tout ce qui suit est refait.</div>
+      <div class="ann-row"><button class="btn primary big" type="button" data-trk="go">▶ Poursuivre +${cfg.dur} s</button><button class="btn big" type="button" data-trk="set">Réglages</button>${q ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
+    if (st.set) h += svSettings(cfg);
+  }
+  return h + '</div>';
+}
+/* aux moments clés (suivi lancé, contact perdu, terminé) on remonte le panneau pour que le bloc soit sous les yeux, boutons compris */
+function svReveal() {
+  const st = svSt();
+  if (st.state === 'idle') { SV.shown = ''; return; }
+  const key = st.state + (st.lost ? st.lost.t : ''); if (SV.shown === key) return; SV.shown = key;
+  const r = document.getElementById('right'); if (r) r.scrollTop = 0;
+  const b = document.querySelector('.trk-box'); if (!b) return;
+  const q = b.getBoundingClientRect(); if (q.top < 0 || q.bottom > innerHeight) b.scrollIntoView({ block: 'nearest' });
+}
+/* mises à jour légères pendant le suivi (pas de reconstruction du panneau) */
+/* ce que le panneau affiche dépend de l'endroit où l'on se trouve (ancres visibles, zone déjà suivie, séquence) */
+function svSig() {
+  const t = V().currentTime || 0, ancs = svAncs(t), ctx = svCtx(ancs, t), q = annSeqAt(t);
+  return ancs.map(a => a.id).join(',') + '|' + (ctx || '') + '|' + (q ? q.id : '') + '|' + A().tool + '|' + (svCan() ? 'x' : '');
+}
+function svUi() { try { svUi0(); } catch (e) { } }
+function svUi0() {
+  const st = svSt(), sess = SV.sess, v = V();
+  if (A().on && !S.tracking && st.state !== 'run') {
+    const sg = svSig(), ae = document.activeElement;
+    if (sg !== SV.sig && !annMove && !annDrag && !annFr && !annScrub && !(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.closest && ae.closest('#anntools'))) { SV.sig = sg; renderAnnTools(); }
+  }
+  if (!sess) return;
+  if (S.tracking && st.state === 'run') {
+    const now = performance.now(); if (now - SV.ui < 90) return; SV.ui = now;
+    const pf = document.getElementById('trk-pf'), pt = document.getElementById('trk-pt'), el = Math.max(0, sess.t - sess.t0);
+    if (pf) pf.style.width = Math.min(100, el / Math.max(.1, sess.plan) * 100).toFixed(1) + '%';
+    if (pt) pt.textContent = svdec(el) + ' s / ' + svdec(sess.plan) + ' s';
+    const thr = Math.round(TRK.TOL[sess.tol].thr * 100);
+    sess.ids.forEach(id => {
+      const c = sess.conf[id]; if (c == null) return; const p = Math.round(c * 100), f = document.getElementById('trk-c-' + id), s = document.getElementById('trk-s-' + id);
+      if (f) { f.style.width = p + '%'; f.style.background = p < thr ? '#FF4D4D' : 'var(--green)'; } if (s) s.textContent = p + ' %';
+    });
+  } else if (st.state === 'done' && st.done && (!v.paused || Math.abs(v.currentTime - st.done.tEnd) > .6)) {
+    /* le compte rendu disparaît dès qu'on relance la lecture ou qu'on s'éloigne */
+    st.state = 'idle'; renderAnnTools();
+  }
+}
+/* par-dessus la vidéo : traînée, zone suivie, ancre perdue */
+function svDraw(g, R, t) { try { svDraw0(g, R, t); } catch (e) { } }
+function svDraw0(g, R, t) {
+  const st = svSt(), sess = SV.sess; if (!sess || st.state === 'idle') return;
+  const u = R.w / 1280;
+  if (st.state === 'run' || st.state === 'lost') {
+    const side = TRK.ZF[sess.zone] * R.w, lostIds = (st.state === 'lost' && st.lost) ? st.lost.ids : [];
+    g.save(); g.setLineDash([]);
+    sess.ids.forEach(id => {
+      const a = annById(id); if (!a) return;
+      const tr = sess.trail[id] || [];
+      g.fillStyle = a.col; g.globalAlpha = .9;
+      for (let i = 0; i < tr.length; i += 2) { const p = tr[i]; if (p.t > t + .05) break; g.beginPath(); g.arc(R.x + p.x * R.w, R.y + p.y * R.h, Math.max(2, 2.6 * u), 0, 7); g.fill(); }
+      const s = pjPos(a, t), X = R.x + s.x * R.w, Y = R.y + s.y * R.h, isLost = lostIds.includes(id), gh = sess.ghost[id], moved = isLost && gh && Math.hypot(s.x - gh.x, s.y - gh.y) > .004, hot = isLost && !moved;
+      g.globalAlpha = 1; g.lineWidth = hot ? 3 : 2; g.strokeStyle = hot ? '#FF4D4D' : (isLost ? '#fff' : a.col); g.setLineDash(hot ? [] : [6, 5]);
+      g.strokeRect(X - side / 2, Y - side / 2, side, side); g.setLineDash([]);
+      if (hot) {
+        const k = .5 + .5 * Math.sin(performance.now() / 160); g.globalAlpha = .3 + .4 * k; g.strokeStyle = '#FF4D4D'; g.lineWidth = 4; g.beginPath(); g.arc(X, Y, Math.max(16, 26 * u) + 6 * k, 0, 7); g.stroke();
+        g.globalAlpha = 1; const bx = X + side / 2, by = Y - side / 2; g.fillStyle = '#FF4D4D'; g.beginPath(); g.arc(bx, by, 11, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', bx, by + 1);
+      }
+    });
+    g.restore();
+  }
+  let txt = '', bg = '#000b';
+  if (st.state === 'run') txt = 'Suivi en cours · ' + svdec(Math.max(0, sess.t - sess.t0)) + ' s / ' + svdec(sess.plan) + ' s';
+  else if (st.state === 'lost' && st.lost) { txt = 'Contact perdu · ' + st.lost.ids.map(id => { const a = annById(id); return a ? annName(a) : ''; }).filter(Boolean).join(' · ') + ' · vidéo arrêtée'; bg = '#B3261E'; }
+  else if (st.state === 'done' && st.done) { txt = 'Suivi terminé · ' + svdec(st.done.dur) + ' s'; bg = '#1E7B55'; }
+  if (txt) {
+    g.save(); g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; const wd = g.measureText(txt).width + 24, cx = R.x + R.w / 2, y0 = R.y + 10;
+    g.fillStyle = bg; g.fillRect(cx - wd / 2, y0, wd, 30); g.fillStyle = '#fff'; g.fillText(txt, cx, y0 + 21); g.restore();
+  }
+}
+/* frise des dessins : zones suivies (bande sombre), corrections (losange), perte de contact (trait rouge) */
+function svBar(a) {
+  if (!a || a.type !== 'joueur' || !a.trk) return '';
+  const L = (a.t1 - a.t0) || 1, pc = t => Math.max(0, Math.min(100, (t - a.t0) / L * 100));
+  let h = (a.trk.r || []).map(r => `<i class="fr-t" style="left:${pc(r[0]).toFixed(2)}%;width:${Math.max(.8, pc(r[1]) - pc(r[0])).toFixed(2)}%"></i>`).join('');
+  h += (a.trk.fx || []).map(f => `<i class="fr-fx" style="left:${pc(f).toFixed(2)}%"></i>`).join('');
+  const st = svSt(); if (st.state === 'lost' && st.lost && st.lost.ids.includes(a.id)) h += `<i class="fr-lo" style="left:${pc(st.lost.t).toFixed(2)}%"></i>`;
+  return h;
+}
+
+/* ---- commandes ---- */
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-trk]'); if (!b || !S.m) return;
+  const k = b.dataset.trk, i = k.indexOf(':'), act = i < 0 ? k : k.slice(0, i), val = i < 0 ? '' : k.slice(i + 1), st = svSt();
+  if (act === 'go') { svStart(false); return; }
+  if (act === 'stop') { svAbort(); return; }
+  if (act === 'resume') { svStart(true); return; }
+  if (act === 'endhere') { svEndHere(); return; }
+  if (act === 'cancel') { svCancel(); return; }
+  if (act === 'set') st.set = !st.set;
+  else if (act === 'tol') svSetCfg('tol', Number(val));
+  else if (act === 'zone') svSetCfg('zone', val);
+  else if (act === 'dur') svSetCfg('dur', Math.max(4, Math.min(15, svCfg().dur + Number(val))));
+  else if (act === 'exp') { const q = annSeqAt(V().currentTime); if (q && typeof vxDlg === 'function') vxDlg(q.id); else toast('Place-toi dans une séquence pour l’exporter.', 3000); return; }
+  renderAnnTools();
+});
+/* pendant le suivi : Espace ou Échap arrêtent ; les autres touches sont ignorées */
+window.addEventListener('keydown', e => {
+  if (!S.tracking) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (e.code === 'Space' || e.key === 'Escape') svAbort();
+}, true);
+/* si l'app passe en arrière-plan, la lecture se fige : on arrête proprement */
+document.addEventListener('visibilitychange', () => { if (document.hidden && S.tracking) { svAbort(); toast('Suivi interrompu : l’app est passée en arrière-plan.', 4000); } });

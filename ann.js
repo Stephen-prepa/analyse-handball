@@ -14,10 +14,11 @@ const FRZ = { 0: 'Aucun', manual: 'Jusqu’à Lecture', 2: '2 s', 4: '4 s', 6: '
 function annPush() { const st = A(); st.undo.push(JSON.stringify(annList())); if (st.undo.length > 30) st.undo.shift(); }
 function annUndo() {
   const st = A(); if (!st.undo.length) { toast('Rien à annuler.'); return; }
-  const id = st.sel && st.sel.id; S.m.ann = JSON.parse(st.undo.pop()); st.sel = S.m.ann.find(x => x.id === id) || null; annSave(); renderAnnTools();
+  const id = st.sel && st.sel.id; S.m.ann = JSON.parse(st.undo.pop()); st.sel = S.m.ann.find(x => x.id === id) || null; if (typeof svUndone === 'function') svUndone(); annSave(); renderAnnTools();
 }
 /* arrêt sur image automatique : on détecte le passage de l'instant d'apparition pendant la lecture */
 function annFreezeTick(v, cv) {
+  if (S.tracking) { annLast = v.currentTime; annHold = null; return; } /* pendant le suivi, la vidéo ne doit pas s'arrêter toute seule */
   const t = v.currentTime, last = annLast; annLast = t;
   if (!v.paused) annHold = null;
   for (const id of [...annFired]) { const a = annList().find(x => x.id === id); if (!a || t < a.t0 - .05) annFired.delete(id); }
@@ -89,7 +90,7 @@ const annOrdered = () => { const r = x => x.type === 'espace' ? 0 : x.type === '
 function annDrawPlayer(g, a, t, R, al, selected, phase, showPath) {
   const px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280, s = pjPos(a, t), X = px(s.x), Y = py(s.y), r = Math.max(10, 17 * u);
   g.save(); g.globalAlpha = al;
-  if (showPath && a.kf.length > 1) { g.setLineDash([6, 6]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); a.kf.forEach((k, i) => i ? g.lineTo(px(k.x), py(k.y)) : g.moveTo(px(k.x), py(k.y))); g.stroke(); g.setLineDash([]); a.kf.forEach(k => { g.fillStyle = '#fff'; g.beginPath(); g.arc(px(k.x), py(k.y), 4, 0, 7); g.fill(); }); }
+  if (showPath && a.kf.length > 1) { g.setLineDash([6, 6]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); a.kf.forEach((k, i) => i ? g.lineTo(px(k.x), py(k.y)) : g.moveTo(px(k.x), py(k.y))); g.stroke(); g.setLineDash([]); const dr = a.kf.length > 8 ? 2.5 : 4; a.kf.forEach(k => { g.fillStyle = '#fff'; g.beginPath(); g.arc(px(k.x), py(k.y), dr, 0, 7); g.fill(); }); }
   if (a.anim === 'pulse') { g.globalAlpha = al * .4; g.strokeStyle = a.col; g.lineWidth = 3; g.beginPath(); g.arc(X, Y, r * (1.4 + .25 * Math.sin((t - a.t0 + phase) * 7)), 0, 7); g.stroke(); g.globalAlpha = al; }
   g.fillStyle = a.col; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(X, Y, r, 0, 7); g.fill(); g.stroke();
   g.fillStyle = '#0E1318'; g.font = 'bold ' + Math.round(r * 1.1) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(a.label || a.n || ''), X, Y + 1);
@@ -196,6 +197,7 @@ function annFrame() {
   const nt = document.getElementById('annt'); if (nt) nt.textContent = '▶ ' + fmt(t);
   if (ph && fr) { const ra = Number(fr.dataset.a), rb = Number(fr.dataset.b); ph.style.left = 'calc(' + Math.max(0, Math.min(1, (t - ra) / ((rb - ra) || 1))) + ' * (100% - 12px))'; }
   annOrdered().forEach(a => annDraw(g, a, t, R, phase, st.on && (a === st.sel || (st.pair && a.id === st.pair))));
+  if (typeof svDraw === 'function') { svDraw(g, R, t); svUi(); }
   if (annHold && v.paused) {
     const secs = annHold.until ? Math.max(0, Math.ceil((annHold.until - performance.now()) / 1000)) : 0, txt = annHold.until ? '⏸ Arrêt sur image · reprise dans ' + secs + ' s' : '⏸ Arrêt sur image · appuie sur Lecture pour continuer';
     g.save(); g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; const wd = g.measureText(txt).width + 24; g.fillStyle = '#000b'; g.fillRect(cv.clientWidth / 2 - wd / 2, 10, wd, 30); g.fillStyle = '#fff'; g.fillText(txt, cv.clientWidth / 2, 31); g.restore();
@@ -222,16 +224,19 @@ function renderAnnTools() {
   if (!st.on) return;
   const sel = st.sel, b = (attr, val, txt, on) => `<button class="btn small ${on ? 'primary' : ''}" type="button" data-ann="${attr}:${val}">${txt}</button>`;
   const list = [...annList()].sort((a, b) => a.t0 - b.t0);
-  box.innerHTML = `<div class="ann-row"><span class="ann-l">Outil</span>${Object.keys(ANN_NAMES).map(k => b('tool', k, ANN_NAMES[k], st.tool === k)).join('')}
+  const sv = typeof svHtml === 'function' ? svHtml() : '', svTop = !!sv && svSt().state !== 'idle'; /* pendant un suivi (en cours, perdu, terminé) le bloc passe tout en haut : il doit être sous les yeux */
+  box.innerHTML = (svTop ? sv : '') + `<div class="ann-row"><span class="ann-l">Outil</span>${Object.keys(ANN_NAMES).map(k => b('tool', k, ANN_NAMES[k], st.tool === k)).join('')}
       <span class="ann-l">Couleur</span>${ANN_COLS.map(c => `<button class="ann-col ${st.col === c ? 'on' : ''}" type="button" data-ann="col:${c}" style="background:${c}" aria-label="Couleur"></button>`).join('')}
       <span class="ann-l">Reste</span>${[2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Animation</span>${Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Arrêt sur image</span>${Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join('')}</div>
     ${annFollowRow(st, sel)}
     ${annToolHint(st, sel)}
+    ${svTop ? '' : sv}
     <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
     ${annFriseHtml(list, sel)}`;
+  if (typeof svReveal === 'function') svReveal();
 }
 function annFollowRow(st, sel) {
   const frz = sel ? sel.freeze : st.freeze, plain = sel && sel.type !== 'joueur' && sel.type !== 'espace';
@@ -267,7 +272,7 @@ function annFriseHtml(list, sel) {
   const pc = x => ((x - ra) / (rb - ra) * 100).toFixed(2);
   return `<div class="ann-l" style="margin-top:6px">Frise des dessins <span class="muted">· touche une barre pour la choisir, tire ses bords pour régler apparition / disparition</span></div>
     <div class="frise" id="annfr" data-a="${ra}" data-b="${rb}"><div class="fr-ph" id="annph"></div>
-    ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i><span>${a.freeze ? '⏸ ' : ''}${a.follow ? '🔗 ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
+    ${items.map(a => `<div class="fr-row" data-t="1">${a === sel ? '<b class="fr-x" data-ann="del:1" title="Supprimer ce dessin" role="button" aria-label="Supprimer ce dessin">🗑</b>' : ''}<div class="fr-bar ${a === sel ? 'sel' : ''}" data-id="${a.id}" style="left:${pc(a.t0)}%;width:${Math.max(1.5, pc(a.t1) - pc(a.t0))}%;background:${a.col}"><i class="fr-h l" data-h="l"></i>${typeof svBar === 'function' ? svBar(a) : ''}<span>${a.freeze ? '⏸ ' : ''}${a.follow ? '🔗 ' : ''}${esc(annName(a))}</span><i class="fr-h r" data-h="r"></i></div></div>`).join('')}
     <div class="fr-ax"><span>${fmt(ra)}</span><span id="annt" class="fr-now"></span><span>${fmt(rb)}</span></div></div>`;
 }
 function annDelete() {
@@ -278,6 +283,7 @@ function annDelete() {
   toast('Dessin supprimé. (↶ Annuler pour le remettre)', 2500);
 }
 function annSet(on) {
+  if (!on && typeof svAbort === 'function') svAbort();
   const st = A(); st.on = !!on; st.sel = null;
   if (on && S.fs) setFs(false);
   if (on) { if (!S.videoReady) { toast('Choisis d’abord la vidéo.'); st.on = false; return; } V().pause(); }
@@ -362,8 +368,10 @@ document.addEventListener('click', e => {
 function annPlayerGrab(st, h, p, t) {
   st.sel = h; st.follow = h.id; st.pair = null;
   const snap = JSON.stringify(annList());
-  let kf = h.kf.find(k => Math.abs(k.t - t) < .25);
-  if (!kf && t >= h.kf[0].t && t <= h.kf[h.kf.length - 1].t) { const s = pjPos(h, t); kf = { t, x: s.x, y: s.y }; h.kf.push(kf); h.kf.sort((a, b) => a.t - b.t); }
+  /* position clé la plus proche de l'instant (plus serré dans une zone suivie automatiquement, où les positions sont nombreuses) */
+  const dense = h.trk && h.trk.r && h.trk.r.some(r => t >= r[0] - .1 && t <= r[1] + .1);
+  let kf = null, bd = dense ? .06 : .25; h.kf.forEach(k => { const d = Math.abs(k.t - t); if (d < bd) { bd = d; kf = k; } });
+  if (!kf && t >= h.kf[0].t - .06 && t <= Math.max(h.kf[h.kf.length - 1].t, h.t1) + .05) { const s = pjPos(h, t); kf = { t, x: s.x, y: s.y }; h.kf.push(kf); h.kf.sort((a, b) => a.t - b.t); }
   if (kf) annMove = { snap, a: h, kf, p0: p, o: { x: kf.x, y: kf.y } };
 }
 /* outils « Joueur » et « Espace » : renvoie vrai si le toucher a été traité */
@@ -395,7 +403,7 @@ function annPlayerTap(st, p, t) {
 function annInit() {
   const cv = document.getElementById('annc'); if (!cv) return;
   cv.addEventListener('pointerdown', e => {
-    const st = A(); if (!st.on) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    const st = A(); if (!st.on || S.tracking) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = annNorm(cv, e), v = V(), t = v.currentTime;
     if (st.tool === 'joueur' || st.tool === 'espace') { if (annPlayerTap(st, p, t)) { renderAnnTools(); return; } }
     const sl = st.sel;
@@ -447,13 +455,13 @@ function annInit() {
     if (!bar) return;
     const a = annList().find(x => x.id === bar.dataset.id); if (!a) return; e.preventDefault();
     const h = e.target.dataset && e.target.dataset.h;
-    annFr = { a, bar, h: h || 'm', x0: e.clientX, t0: a.t0, t1: a.t1, kf0: a.kf ? JSON.parse(JSON.stringify(a.kf)) : null, W, ra, rb, span: rb - ra, snap: JSON.stringify(annList()), moved: false };
+    annFr = { a, bar, h: h || 'm', x0: e.clientX, t0: a.t0, t1: a.t1, kf0: a.kf ? JSON.parse(JSON.stringify(a.kf)) : null, trk0: a.trk ? JSON.parse(JSON.stringify(a.trk)) : null, W, ra, rb, span: rb - ra, snap: JSON.stringify(annList()), moved: false };
   });
   document.addEventListener('pointermove', e => {
     if (annScrub) { annScrubTo(e.clientX); return; }
     if (!annFr) return; const f = annFr, dt = (e.clientX - f.x0) / f.W * f.span; if (Math.abs(e.clientX - f.x0) > 3) f.moved = true; if (!f.moved) return;
     const dur = V().duration || f.rb;
-    if (f.h === 'm') { const len = f.t1 - f.t0; f.a.t0 = Math.max(0, Math.min(dur - len, f.t0 + dt)); f.a.t1 = f.a.t0 + len; if (f.kf0) f.a.kf = f.kf0.map(k => ({ t: k.t + (f.a.t0 - f.t0), x: k.x, y: k.y })); }
+    if (f.h === 'm') { const len = f.t1 - f.t0; f.a.t0 = Math.max(0, Math.min(dur - len, f.t0 + dt)); f.a.t1 = f.a.t0 + len; if (f.kf0) f.a.kf = f.kf0.map(k => ({ t: k.t + (f.a.t0 - f.t0), x: k.x, y: k.y })); if (f.trk0) { const sh = f.a.t0 - f.t0; f.a.trk = { r: f.trk0.r.map(r => [r[0] + sh, r[1] + sh]), fx: f.trk0.fx.map(x => x + sh) }; } }
     else if (f.h === 'l') f.a.t0 = Math.max(0, Math.min(f.t1 - .5, f.t0 + dt));
     else f.a.t1 = Math.min(dur, Math.max(f.t0 + .5, f.t1 + dt));
     const pc = x => ((x - f.ra) / f.span * 100); f.bar.style.left = pc(f.a.t0) + '%'; f.bar.style.width = Math.max(1.5, pc(f.a.t1) - pc(f.a.t0)) + '%';
