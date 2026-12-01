@@ -19,6 +19,7 @@ function annUndo() {
 /* arrêt sur image automatique : on détecte le passage de l'instant d'apparition pendant la lecture */
 function annFreezeTick(v, cv) {
   if (S.tracking) { annLast = v.currentTime; annHold = null; return; } /* pendant le suivi, la vidéo ne doit pas s'arrêter toute seule */
+  if (S.exporting && S.exportClean) { annLast = v.currentTime; annHold = null; return; } /* export « sans annotation » : aucun arrêt sur image */
   const t = v.currentTime, last = annLast; annLast = t;
   if (!v.paused) annHold = null;
   for (const id of [...annFired]) { const a = annList().find(x => x.id === id); if (!a || t < a.t0 - .05) annFired.delete(id); }
