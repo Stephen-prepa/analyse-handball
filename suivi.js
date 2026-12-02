@@ -238,6 +238,38 @@ function svRow(a, st, thr) {
   const bar = (st.state === 'run' || st.state === 'lost') ? `<span class="trk-cb"><i class="trk-cf" id="trk-c-${a.id}" style="width:${pct || 0}%;background:${red ? '#FF4D4D' : 'var(--green)'}"></i><i class="trk-cm" style="left:${thr}%"></i></span>` : '';
   return `<div class="trk-ar"><i class="trk-d" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i><span>${esc(annName(a))}</span>${bar}<span class="trk-s ${lost ? 'bad' : ''}" id="trk-s-${a.id}">${esc(stx)}</span></div>`;
 }
+/* ---- associer un outil à un joueur : 1 · on choisit le joueur, 2 · on touche l'outil → il est posé sur lui et le suit ---- */
+const SV_TOOLS = [['faisceau', 'Projecteur'], ['spot', 'Spot'], ['circle', 'Cercle'], ['arrow', 'Flèche'], ['line', 'Trait']];
+/* le joueur choisi parmi ceux qu'on voit à cet instant (par défaut : le dernier touché, sinon le premier) */
+function svWho(ancs) { return ancs.find(a => a.id === SV.who) || ancs.find(a => a.id === A().follow) || ancs[0] || null; }
+function svAssocHtml(ancs) {
+  if (!ancs.length) return '';
+  const who = svWho(ancs);
+  return `<div class="trk-as"><div class="trk-h2">Associer un outil à un joueur</div>
+    <div class="ann-row"><span class="ann-l">1 · Joueur</span>${ancs.map(a => `<button class="btn small ${a === who ? 'primary' : ''}" type="button" data-trk="who:${a.id}"><i class="trk-d trk-dm" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i> ${esc(annName(a))}</button>`).join('')}</div>
+    <div class="ann-row"><span class="ann-l">2 · Outil</span>${SV_TOOLS.map(([k, n]) => `<button class="btn small" type="button" data-trk="mk:${k}">${n}</button>`).join('')}</div>
+    <div class="trk-hint">L’outil se pose sur <b>${esc(annName(who))}</b>, à l’image affichée, et le suit tout seul (aussi dans l’export). Couleur, animation et arrêt sur image : ceux des lignes de réglage du panneau. Tu peux ensuite le déplacer ou le supprimer.</div></div>`;
+}
+function svAssoc(kind) {
+  if (S.tracking) return;
+  const st = A(), v = V(), t = v.currentTime || 0, p = svWho(svAncs(t)), cv = document.getElementById('annc');
+  if (!p || !cv) { toast('Pose d’abord un joueur avec l’outil « Joueur ».', 3000); return; }
+  const s = pjPos(p, t), R = annRect(cv), asp = R.h / R.w;
+  /* durée : jusqu'au bout de la zone suivie qui contient cet instant ; sinon la durée réglée */
+  const rg = ((p.trk && p.trk.r) || []).find(r => t >= r[0] - .1 && t <= r[1] + .1);
+  let t1 = rg ? rg[1] : t + st.dur; if (t1 - t < 1) t1 = t + st.dur; t1 = svCap(t1);
+  const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: kind, col: st.col, anim: st.anim, t0: t, t1 };
+  if (kind === 'circle' || kind === 'spot' || kind === 'faisceau') a.a = { x: s.x, y: s.y, r: kind === 'faisceau' ? .06 : kind === 'spot' ? .045 : .04 };
+  else {
+    /* flèche / trait : dans le sens de course du joueur s'il bouge, sinon une flèche qui le pointe d'en haut */
+    const q = pjPos(p, Math.min(t + .6, Math.max(p.t1, t))), dx = q.x - s.x, dy = (q.y - s.y) * asp, L = Math.hypot(dx, dy);
+    if (L > .012) { const ux = dx / L, uy = dy / L; a.a = { x: s.x + ux * .03, y: s.y + uy * .03 / asp, x2: s.x + ux * .15, y2: s.y + uy * .15 / asp }; }
+    else a.a = kind === 'arrow' ? { x: s.x, y: Math.max(.02, s.y - .12 / asp), x2: s.x, y2: Math.max(.05, s.y - .03 / asp) } : { x: s.x + .03, y: s.y, x2: s.x + .15, y2: s.y };
+  }
+  a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t));
+  annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
+  toast('🔗 ' + ANN_NAMES[kind] + ' posé sur ' + annName(p) + ' : il le suit. Glisse-le pour le déplacer.', 4000);
+}
 function svSettings(cfg) {
   const o = TRK.TOL[cfg.tol];
   return `<div class="trk-set">
@@ -269,6 +301,7 @@ function svHtml0() {
     const lab = ctx === 'end' ? 'Poursuivre +' + cfg.dur + ' s' : ctx === 'in' ? 'Reprendre ici' : 'Suivre ' + cfg.dur + ' s';
     h += `<div class="ann-row">${ids.length && !why ? `<button class="btn primary big" type="button" data-trk="go">▶ ${lab}</button>` : ''}<button class="btn big" type="button" data-trk="set">Réglages</button>${q && tracked ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
     if (ctx === 'in') h += '<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Remets l’ancre sur le bon joueur sur cette image, puis « Reprendre ici » : tout ce qui suit est refait.</div>';
+    h += svAssocHtml(ancs);
     h += `<div class="trk-hint">${sum}</div>`;
     if (st.set) h += svSettings(cfg);
   } else if (st.state === 'run') {
@@ -284,7 +317,8 @@ function svHtml0() {
   } else if (st.state === 'done' && st.done) {
     const D = st.done, q = annSeqAt(t);
     h += `<div class="trk-ok"><b>Suivi terminé</b>${svdec(D.dur)} s · ${D.n} ancre${D.n > 1 ? 's' : ''} · ${D.fixes} correction${D.fixes > 1 ? 's' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>`;
-    h += `<div class="trk-hint">${D.ext ? 'Les ' + D.ext + ' dessin' + (D.ext > 1 ? 's' : '') + ' attaché' + (D.ext > 1 ? 's' : '') + ' ont été prolongés jusqu’à ' + svT(D.tEnd) + ' (↶ Annuler pour revenir). ' : ''}Les dessins attachés (ligne « Suit ») et les espaces suivent maintenant les joueurs en lecture normale, et dans l’export vidéo.</div>`;
+    h += `<div class="trk-hint">${D.ext ? 'Les ' + D.ext + ' dessin' + (D.ext > 1 ? 's' : '') + ' attaché' + (D.ext > 1 ? 's' : '') + ' ont été prolongés jusqu’à ' + svT(D.tEnd) + ' (↶ Annuler pour revenir). ' : ''}Les dessins attachés et les espaces suivent maintenant les joueurs en lecture normale, et dans l’export vidéo. Pour attacher un outil à un joueur : « Associer un outil » juste en dessous.</div>`;
+    h += svAssocHtml(svAncs(t));
     h += `<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Place-toi sur l’image où ça dérape, remets l’ancre sur le bon joueur, puis « Reprendre ici » : tout ce qui suit est refait.</div>
       <div class="ann-row"><button class="btn primary big" type="button" data-trk="go">▶ Poursuivre +${cfg.dur} s</button><button class="btn big" type="button" data-trk="set">Réglages</button>${q ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
     if (st.set) h += svSettings(cfg);
@@ -380,7 +414,9 @@ document.addEventListener('click', e => {
   if (act === 'resume') { svStart(true); return; }
   if (act === 'endhere') { svEndHere(); return; }
   if (act === 'cancel') { svCancel(); return; }
-  if (act === 'set') st.set = !st.set;
+  if (act === 'who') SV.who = val;
+  else if (act === 'mk') { svAssoc(val); return; }
+  else if (act === 'set') st.set = !st.set;
   else if (act === 'tol') svSetCfg('tol', Number(val));
   else if (act === 'zone') svSetCfg('zone', val);
   else if (act === 'dur') svSetCfg('dur', Math.max(4, Math.min(15, svCfg().dur + Number(val))));

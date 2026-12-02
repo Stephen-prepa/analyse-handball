@@ -497,3 +497,8 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 .fr-t{position:absolute;left:0;bottom:0;height:5px;background:rgba(0,0,0,.55);border-radius:2px;pointer-events:none}
 .fr-fx{position:absolute;top:50%;width:11px;height:11px;margin:-6px 0 0 -6px;background:var(--accent);border:2px solid #fff;transform:rotate(45deg);box-sizing:border-box;pointer-events:none}
 .fr-lo{position:absolute;top:0;bottom:0;width:5px;margin-left:-2px;background:#FF4D4D;pointer-events:none}
+/* v4y : associer un outil à un joueur suivi */
+.trk-as{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:7px}
+.trk-h2{font-weight:800;font-size:14px}
+.trk-dm{display:inline-flex;width:18px;height:18px;font-size:9px;vertical-align:middle;margin-right:2px}
+#anntools .trk-as .btn{min-height:40px;font-size:14px}
