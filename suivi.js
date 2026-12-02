@@ -15,7 +15,8 @@ const SV_WHY = {
   low: 'Confiance trop basse : le joueur est masqué, flou ou sorti du cadre.',
   amb: 'Deux joueurs se ressemblent : l’app préfère s’arrêter plutôt que de choisir au hasard.',
   edge: 'L’ancre est arrivée au bord de l’image.',
-  id: 'Ce n’est plus le même joueur qu’au départ.'
+  id: 'Ce n’est plus le même joueur qu’au départ.',
+  cross: 'Après le croisement, l’app ne sait pas lequel est lequel (maillots trop proches, trajectoires qui se mélangent) : elle préfère s’arrêter plutôt que d’échanger les deux.'
 };
 const SV = { run: null, sess: null, raw: {}, ui: 0 };
 const svdec = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
@@ -29,7 +30,7 @@ const svSt = () => {
   return a.sv;
 };
 /* réglages enregistrés avec les autres réglages de l'app */
-const svCfg = () => Object.assign({ tol: 3, zone: 'M', dur: 7 }, (S.settings && S.settings.suivi) || {});
+const svCfg = () => Object.assign({ tol: 3, zone: 'M', dur: 7, cross: true }, (S.settings && S.settings.suivi) || {});
 function svSetCfg(k, v) { S.settings.suivi = Object.assign(svCfg(), { [k]: v }); try { saveSettings(); } catch (e) { } }
 /* ancres visibles à l'instant t */
 const svAncs = t => annList().filter(a => a.type === 'joueur' && t >= a.t0 - .06 && t <= a.t1 + .06);
@@ -57,7 +58,10 @@ function svSmooth(p) {
   const n = p.length, o = p.map(q => ({ t: q.t, x: q.x, y: q.y }));
   if (n < 5) return o;
   const W = [1, 2, 3, 2, 1];
+  /* pas de lissage près d'un trou (croisement traversé à l'aveugle) : on ne mélange pas de points éloignés dans le temps */
+  const gap = i => p[i + 1].t - p[i].t > .25;
   for (let i = 2; i < n - 2; i++) {
+    if (gap(i - 2) || gap(i - 1) || gap(i) || gap(i + 1)) continue;
     let sx = 0, sy = 0, sw = 0;
     for (let k = -2; k <= 2; k++) { const w = W[k + 2]; sx += p[i + k].x * w; sy += p[i + k].y * w; sw += w; }
     o[i].x = sx / sw; o[i].y = sy / sw;
@@ -100,14 +104,14 @@ function svStart(resume) {
     sess = SV.sess = { t0: t, ids: [], snap: un[un.length - 1], undoLen: un.length - 1, base: {}, conf: {}, trail: {}, ghost: {}, fixes: 0, fx: {}, t1o: {} };
     ancs.forEach(a => { sess.t1o[a.id] = a.t1; });
   }
-  sess.plan = cfg.dur; sess.tol = cfg.tol; sess.zone = cfg.zone; sess.t = t; sess.tStart = t; sess.ids = ancs.map(a => a.id); sess.prev = { muted: v.muted };
+  sess.co = {}; sess.nx = 0; sess.plan = cfg.dur; sess.tol = cfg.tol; sess.zone = cfg.zone; sess.t = t; sess.tStart = t; sess.ids = ancs.map(a => a.id); sess.prev = { muted: v.muted };
   SV.raw = {};
   ancs.forEach(a => {
     const p = pjPos(a, t);
     a.kf = a.kf.filter(k => k.t < t - .02); a.kf.push({ t, x: p.x, y: p.y }); a.t0 = Math.min(a.t0, a.kf[0].t); a.t1 = Math.max(a.t1, svCap(t + dur + 1));
     sess.base[a.id] = a.kf.slice(); SV.raw[a.id] = [{ t, x: p.x, y: p.y }];
     (sess.trail[a.id] = sess.trail[a.id] || []).push({ t, x: p.x, y: p.y });
-    a.trk = a.trk || { r: [], fx: [] };
+    a.trk = a.trk || { r: [], fx: [] }; a.trk.cx = (a.trk.cx || []).filter(c => c[1] <= t + .02);
     a.trk.r = a.trk.r.map(r => [r[0], Math.min(r[1], t)]).filter(r => r[1] - r[0] > .05); a.trk.fx = a.trk.fx.filter(f => f <= t + .02);
   });
   const st0 = A(); st0.sel = null;
@@ -115,7 +119,7 @@ function svStart(resume) {
   st.state = 'run'; st.lost = null; st.done = null; st.err = ''; st.set = false;
   renderAnnTools();
   const items = ancs.map(a => { const q = a.kf[a.kf.length - 1]; return { id: a.id, x: q.x, y: q.y }; });
-  const r = TRK.run(v, items, { tol: cfg.tol, zone: cfg.zone, dur, rate: .5 }, { frame: svFrame, stop: svFinish });
+  const r = TRK.run(v, items, { tol: cfg.tol, zone: cfg.zone, dur, rate: .5, cross: cfg.cross !== false }, { frame: svFrame, stop: svFinish });
   if (S.tracking) SV.run = r;
 }
 function svFrame(t, res) {
@@ -124,6 +128,10 @@ function svFrame(t, res) {
   sess.t = t;
   res.forEach(r => {
     const a = annById(r.id); if (!a || !SV.raw[r.id]) return;
+    sess.co[r.id] = !!r.skip;
+    if (r.skip) return; /* croisement en cours : pas de point enregistré, la position sera reliée à la sortie du croisement */
+    if (r.reacq) { (a.trk = a.trk || { r: [], fx: [] }); const cx = (a.trk.cx = a.trk.cx || []), n0 = Math.max(sess.t0, r.tl != null ? r.tl : t), q = cx[cx.length - 1];
+      if (q && n0 - q[1] < .8) q[1] = t; else cx.push([n0, t]); }
     const pt = { t, x: r.x, y: r.y }; SV.raw[r.id].push(pt); a.kf.push(pt); sess.conf[r.id] = r.score; sess.trail[r.id].push(pt);
   });
 }
@@ -195,7 +203,10 @@ function svDone(note) {
   const ids = sess.ids.filter(id => annById(id));
   const tEnd = Math.max(sess.t0, ...ids.map(id => { const a = annById(id); return a.kf[a.kf.length - 1].t; }));
   const ext = svExtend(tEnd, ids);
-  st.state = 'done'; st.lost = null; st.done = { dur: tEnd - sess.t0, n: ids.length, fixes: sess.fixes, ext, tEnd, note: note || '' };
+  st.state = 'done'; st.lost = null; /* un même croisement peut se découper en plusieurs « sorties » successives : on fusionne ceux qui se touchent (tous joueurs confondus) */
+  const cxs = []; ids.forEach(id => ((annById(id).trk || {}).cx || []).forEach(c => { if (c[1] > sess.t0 - .01) cxs.push([c[0], c[1]]); })); cxs.sort((x, y) => x[0] - y[0]);
+  let ncx = 0, ce = -9; cxs.forEach(c => { if (c[0] - ce > .8) ncx++; ce = Math.max(ce, c[1]); });
+  st.done = { cx: ncx, dur: tEnd - sess.t0, n: ids.length, fixes: sess.fixes, ext, tEnd, note: note || '' };
   annSave(); renderAnnTools();
 }
 /* « Terminer ici » : on garde ce qui a été suivi, l'ancre perdue reste sur sa dernière bonne position */
@@ -231,7 +242,7 @@ function svRow(a, st, thr) {
   let pct = sess && sess.conf[a.id] != null ? Math.round(sess.conf[a.id] * 100) : null;
   if (lost && st.lost.score[a.id] != null) pct = Math.round(st.lost.score[a.id] * 100);
   let stx = 'prête';
-  if (st.state === 'run') stx = pct == null ? '…' : pct + ' %';
+  if (st.state === 'run') stx = sess && sess.co && sess.co[a.id] ? 'croisement…' : pct == null ? '…' : pct + ' %';
   else if (st.state === 'lost') stx = lost ? (pct == null ? '' : pct + ' % · ') + 'perdu' : (pct == null ? 'ok' : pct + ' %');
   else if (st.state === 'done') { const n = (sess && sess.fx[a.id]) || 0; stx = 'suivi OK' + (n ? ' · ' + n + ' correction' + (n > 1 ? 's' : '') : ''); }
   const red = lost || (pct != null && pct < thr);
@@ -276,6 +287,8 @@ function svSettings(cfg) {
     <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}">${n} · ${SV_TOL[n]}</button>`).join('')}</div>
     <ul class="trk-ul"><li>La ressemblance avec le joueur descend sous ${Math.round(o.thr * 100)} %</li><li>Deux joueurs se ressemblent à moins de ${Math.round(o.amb * 100)} points près</li><li>L’ancre saute de plus de ${String(o.jump).replace('.', ',')} fois la taille de la zone en une image</li></ul>
     <div class="trk-hint">${SV_TNOTE[cfg.tol]}</div>
+    <div class="ann-row"><span class="ann-l">Traverser les croisements</span>${[[1, 'Oui'], [0, 'Non']].map(([k, n]) => `<button class="btn small ${(cfg.cross !== false) === !!k ? 'primary' : ''}" type="button" data-trk="cross:${k}">${n}</button>`).join('')}</div>
+    <div class="trk-hint">Oui : quand deux joueurs se croisent, l’app continue « à l’aveugle » en suivant leur direction, puis les retrouve à la sortie grâce à la couleur du maillot et au sens de course. Elle s’arrête si elle n’est pas sûre. Non : elle s’arrête dès que deux joueurs se mélangent.</div>
     <div class="ann-row"><span class="ann-l">Zone autour du joueur</span>${['S', 'M', 'L'].map(z => `<button class="btn small ${cfg.zone === z ? 'primary' : ''}" type="button" data-trk="zone:${z}">${SV_ZONE[z]}</button>`).join('')}</div>
     <div class="trk-hint">Petite : le maillot seul, plus précis quand les joueurs sont serrés. Grande : plus stable si le joueur tourne, mais peut accrocher un voisin.</div>
     <div class="ann-row"><span class="ann-l">Durée maximale</span><button class="btn small" type="button" data-trk="dur:-1" aria-label="Moins de durée">−</button><b class="trk-big">${cfg.dur} s</b><button class="btn small" type="button" data-trk="dur:1" aria-label="Plus de durée">+</button></div>
@@ -310,13 +323,13 @@ function svHtml0() {
   } else if (st.state === 'lost' && st.lost) {
     const L = st.lost, names = L.ids.map(id => { const a = annById(id); return a ? annName(a) : ''; }).filter(Boolean).join(' · '), main = L.ids[0], sc = L.score[main], am = L.amb && L.amb[main];
     const short = names.replace(/Joueur /g, '');
-    h += `<div class="trk-ko"><b>Contact perdu : ${esc(L.ids.length > 1 ? 'Joueurs ' + short : names)}</b>${esc(SV_WHY[L.why] || SV_WHY.low)}${L.why === 'amb' && am != null ? ' Écart de ressemblance avec l’autre joueur : ' + Math.max(0, Math.round(am * 100)) + ' point' + (Math.round(am * 100) > 1 ? 's' : '') + ' (il en faut au moins ' + Math.round(o.amb * 100) + ').' : (sc != null ? ' Confiance ' + Math.round(sc * 100) + ' % (seuil ' + thr + ' %).' : '')}</div>
+    h += `<div class="trk-ko"><b>Contact perdu : ${esc(L.ids.length > 1 ? 'Joueurs ' + short : names)}</b>${esc(SV_WHY[L.why] || SV_WHY.low)}${L.why === 'amb' && am != null ? ' Écart de ressemblance avec l’autre joueur : ' + Math.max(0, Math.round(am * 100)) + ' point' + (Math.round(am * 100) > 1 ? 's' : '') + ' (il en faut au moins ' + Math.round(o.amb * 100) + ').' : (sc != null && L.why !== 'cross' ? ' Confiance ' + Math.round(sc * 100) + ' % (seuil ' + thr + ' %).' : '')}</div>
       <ol class="trk-ol"><li>Vérifie que chaque ancre est sur son joueur et glisse celle qui ne l’est pas (${esc(short)}) sur cette même image. Si tu avances la vidéo d’abord, remets-les toutes.</li><li>Appuie sur « Reprendre » : le suivi repart de ce point.</li></ol>
       <div class="ann-row"><button class="btn primary big" type="button" data-trk="resume">Reprendre</button><button class="btn big" type="button" data-trk="endhere">Terminer ici</button><button class="btn danger big" type="button" data-trk="cancel">Annuler</button></div>
       <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}" title="${SV_TOL[n]}">${n}</button>`).join('')}<span class="trk-hint" style="flex:1 1 140px">${SV_TOL[cfg.tol]} — tu peux la changer avant de reprendre.</span></div>`;
   } else if (st.state === 'done' && st.done) {
     const D = st.done, q = annSeqAt(t);
-    h += `<div class="trk-ok"><b>Suivi terminé</b>${svdec(D.dur)} s · ${D.n} ancre${D.n > 1 ? 's' : ''} · ${D.fixes} correction${D.fixes > 1 ? 's' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>`;
+    h += `<div class="trk-ok"><b>Suivi terminé</b>${svdec(D.dur)} s · ${D.n} ancre${D.n > 1 ? 's' : ''} · ${D.fixes} correction${D.fixes > 1 ? 's' : ''}${D.cx ? '<br>↔ ' + D.cx + ' croisement' + (D.cx > 1 ? 's' : '') + ' traversé' + (D.cx > 1 ? 's' : '') + ' (repère ◇ sur la frise) : regarde-le' + (D.cx > 1 ? 's' : '') + ' pour vérifier que chacun a gardé son joueur.' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>`;
     h += `<div class="trk-hint">${D.ext ? 'Les ' + D.ext + ' dessin' + (D.ext > 1 ? 's' : '') + ' attaché' + (D.ext > 1 ? 's' : '') + ' ont été prolongés jusqu’à ' + svT(D.tEnd) + ' (↶ Annuler pour revenir). ' : ''}Les dessins attachés et les espaces suivent maintenant les joueurs en lecture normale, et dans l’export vidéo. Pour attacher un outil à un joueur : « Associer un outil » juste en dessous.</div>`;
     h += svAssocHtml(svAncs(t));
     h += `<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Place-toi sur l’image où ça dérape, remets l’ancre sur le bon joueur, puis « Reprendre ici » : tout ce qui suit est refait.</div>
@@ -356,7 +369,7 @@ function svUi0() {
     const thr = Math.round(TRK.TOL[sess.tol].thr * 100);
     sess.ids.forEach(id => {
       const c = sess.conf[id]; if (c == null) return; const p = Math.round(c * 100), f = document.getElementById('trk-c-' + id), s = document.getElementById('trk-s-' + id);
-      if (f) { f.style.width = p + '%'; f.style.background = p < thr ? '#FF4D4D' : 'var(--green)'; } if (s) s.textContent = p + ' %';
+      if (f) { f.style.width = p + '%'; f.style.background = p < thr ? '#FF4D4D' : 'var(--green)'; } if (s) s.textContent = sess.co && sess.co[id] ? 'croisement…' : p + ' %';
     });
   } else if (st.state === 'done' && st.done && (!v.paused || Math.abs(v.currentTime - st.done.tEnd) > .6)) {
     /* le compte rendu disparaît dès qu'on relance la lecture ou qu'on s'éloigne */
@@ -400,6 +413,7 @@ function svBar(a) {
   if (!a || a.type !== 'joueur' || !a.trk) return '';
   const L = (a.t1 - a.t0) || 1, pc = t => Math.max(0, Math.min(100, (t - a.t0) / L * 100));
   let h = (a.trk.r || []).map(r => `<i class="fr-t" style="left:${pc(r[0]).toFixed(2)}%;width:${Math.max(.8, pc(r[1]) - pc(r[0])).toFixed(2)}%"></i>`).join('');
+  h += (a.trk.cx || []).map(c => `<i class="fr-cx" title="Croisement traversé" style="left:${pc(c[0]).toFixed(2)}%;width:${Math.max(.8, pc(c[1]) - pc(c[0])).toFixed(2)}%"></i>`).join('');
   h += (a.trk.fx || []).map(f => `<i class="fr-fx" style="left:${pc(f).toFixed(2)}%"></i>`).join('');
   const st = svSt(); if (st.state === 'lost' && st.lost && st.lost.ids.includes(a.id)) h += `<i class="fr-lo" style="left:${pc(st.lost.t).toFixed(2)}%"></i>`;
   return h;
@@ -418,6 +432,7 @@ document.addEventListener('click', e => {
   else if (act === 'mk') { svAssoc(val); return; }
   else if (act === 'set') st.set = !st.set;
   else if (act === 'tol') svSetCfg('tol', Number(val));
+  else if (act === 'cross') svSetCfg('cross', val === '1');
   else if (act === 'zone') svSetCfg('zone', val);
   else if (act === 'dur') svSetCfg('dur', Math.max(4, Math.min(15, svCfg().dur + Number(val))));
   else if (act === 'exp') { const q = annSeqAt(V().currentTime); if (q && typeof vxDlg === 'function') vxDlg(q.id); else toast('Place-toi dans une séquence pour l’exporter.', 3000); return; }

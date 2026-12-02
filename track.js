@@ -73,17 +73,26 @@ const TRK = (() => {
   }
   const bestOf = m => { let b = -2, bi = 0; for (let i = 0; i < m.map.length; i++) if (m.map[i] > b) { b = m.map[i]; bi = i; } return { v: b, x: m.xa + bi % m.nx, y: m.ya + (bi / m.nx | 0) }; };
 
+  /* signature de couleur : couleur moyenne (pondérée vers le centre) de 3 bandes du carré — haut, milieu, bas (maillot, short…).
+     La corrélation ci-dessus ignore la couleur « absolue » (elle compare des contrastes) : cette signature la rend visible */
+  function sig(raw, s) {
+    const W = weights(s), n = s * s, out = new Float32Array(9), sw = [0, 0, 0];
+    for (let j = 0; j < s; j++) { const b = Math.min(2, (j * 3 / s) | 0); for (let i = 0; i < s; i++) { const w = W[j * s + i]; sw[b] += w; for (let k = 0; k < 3; k++) out[b * 3 + k] += w * raw[k * n + j * s + i]; } }
+    for (let b = 0; b < 3; b++) for (let k = 0; k < 3; k++) out[b * 3 + k] /= (sw[b] || 1);
+    return out;
+  }
+  const sigDist = (a, b) => { let d = 0; for (let i = 0; i < 9; i++) d += Math.abs(a[i] - b[i]); return d / 9 / 255; };
   function build(tr, F, raw0, fresh) {
-    tr.raw0 = raw0; tr.tpl0 = mkTpl(raw0, tr.s); tr.tpl1 = mkTpl(down(raw0, tr.s), tr.s >> 1);
+    tr.raw0 = raw0; tr.tpl0 = mkTpl(raw0, tr.s); tr.tpl1 = mkTpl(down(raw0, tr.s), tr.s >> 1); tr.sig = sig(raw0, tr.s);
     if (fresh) { tr.rawOrig = Float32Array.from(raw0); tr.tplOrig = tr.tpl0; } /* modèle de départ, jamais modifié : sert à repérer un changement de joueur */
   }
   /* démarre le suivi d'un joueur : (x,y) en pixels de l'image de travail, size = côté du carré (pair) */
   function start(F, x, y, size, t) {
-    const s = Math.max(8, (Math.round(size) >> 1) << 1), tr = { x, y, vx: 0, vy: 0, s, t: t == null ? 0 : t, score: 1 };
+    const s = Math.max(8, (Math.round(size) >> 1) << 1), tr = { x, y, vx: 0, vy: 0, s, t: t == null ? 0 : t, score: 1, hist: [{ t: t == null ? 0 : t, x, y }] };
     build(tr, F, patch(F.P0, x, y, s), true); return tr;
   }
   /* on a corrigé la position : on mémorise de nouveau le joueur à cet endroit */
-  function retarget(tr, F, x, y, t) { tr.x = x; tr.y = y; tr.vx = 0; tr.vy = 0; if (t != null) tr.t = t; build(tr, F, patch(F.P0, x, y, tr.s), true); }
+  function retarget(tr, F, x, y, t) { tr.x = x; tr.y = y; tr.vx = 0; tr.vy = 0; if (t != null) tr.t = t; tr.hist = [{ t: tr.t, x, y }]; build(tr, F, patch(F.P0, x, y, tr.s), true); }
 
   /* image suivante. o = { thr (0..1), amb (écart mini avec le 2e candidat), jump (× taille du carré) }
      renvoie { ok, x, y, score, second, reason: 'low'|'amb'|'edge' } — x,y = ce que l'outil croit même en cas d'échec */
@@ -122,7 +131,7 @@ const TRK = (() => {
       const gx = sx * 2, gy = sy * 2, m2 = scan(P0, tr.tpl0, clamp(gx - 2, 0, P0.w - s), clamp(gx + 2, 0, P0.w - s), clamp(gy - 2, 0, P0.h - s), clamp(gy + 2, 0, P0.h - s));
       secondV = bestOf(m2).v; ambV = score - secondV;
     }
-    const res = { ok: true, x: cx, y: cy, score, orig, second: secondV, amb: ambV, reason: '' };
+    const res = { ok: true, x: cx, y: cy, score, orig, second: secondV, amb: ambV, reason: '', sec: second > -1 ? { x: sx * 2 + s / 2, y: sy * 2 + s / 2 } : null };
     if (score < o.thr) { res.ok = false; res.reason = 'low'; }
     else if (orig < (o.orig || 0)) { res.ok = false; res.reason = 'id'; }
     else if (secondV > o.thr && ambV < o.amb) { res.ok = false; res.reason = 'amb'; }
@@ -130,7 +139,7 @@ const TRK = (() => {
     if (!res.ok) return res;
     /* succès : vitesse (lissée) et mise à jour lente du modèle quand tout est net */
     if (dt > 0) { const k = .45; tr.vx = (1 - k) * tr.vx + k * (cx - tr.x) / dt; tr.vy = (1 - k) * tr.vy + k * (cy - tr.y) / dt; }
-    tr.x = cx; tr.y = cy; tr.t = t; tr.score = score;
+    tr.x = cx; tr.y = cy; tr.t = t; tr.score = score; (tr.hist = tr.hist || []).push({ t, x: cx, y: cy, sc: score }); if (tr.hist.length > 40) tr.hist.shift();
     if ((o.alpha == null ? .1 : o.alpha) > 0 && score >= .8 && rawBest - second > o.amb * 1.5) {
       const nw = patch(P0, cx, cy, s), n = 3 * s * s, a = o.alpha == null ? .1 : o.alpha, raw = tr.raw0;
       for (let i = 0; i < n; i++) raw[i] = (1 - a) * raw[i] + a * nw[i];
@@ -139,10 +148,132 @@ const TRK = (() => {
     return res;
   }
   /* réglage « tolérance » 1 (très strict) à 5 (très souple) */
-  const TOL = { 1: { thr: .75, amb: .12, jump: .45 }, 2: { thr: .68, amb: .09, jump: .55 }, 3: { thr: .6, amb: .07, jump: .7 }, 4: { thr: .52, amb: .05, jump: .9 }, 5: { thr: .45, amb: .03, jump: 1.2 } };
+  const TOL = { 1: { thr: .75, amb: .12, jump: .45, mg: .9 }, 2: { thr: .68, amb: .09, jump: .55, mg: .75 }, 3: { thr: .6, amb: .07, jump: .7, mg: .6 }, 4: { thr: .52, amb: .05, jump: .9, mg: .45 }, 5: { thr: .45, amb: .03, jump: 1.2, mg: .3 } };
+  /* ---------- croisements ----------
+     Quand deux joueurs se rejoignent, l'image ne permet plus de les distinguer : au lieu de s'arrêter, le joueur « traverse » (on prolonge sa trajectoire
+     en ligne droite, sans rien enregistrer). Dès que les deux se séparent, on regarde les blobs qui apparaissent et on décide qui est qui avec
+     3 indices : la couleur du maillot (signature), la ressemblance de la silhouette, et la trajectoire (direction et vitesse d'avant le croisement).
+     On n'accepte que si la meilleure attribution bat nettement la suivante, sinon on continue à attendre, puis on s'arrête (comme avant). */
+  const hyp = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  /* position et vitesse d'avant le contact : droite ajustée sur les positions sûres (on écarte les ~0,15 s juste avant l'arrêt, déjà gênées par l'autre joueur) */
+  function lineFit(tr, tFail) {
+    const h = (tr.hist || []).filter(p => p.t <= tFail - .15 && p.t >= tFail - 1.1);
+    if (h.length < 4) return { px: tr.x, py: tr.y, vx: tr.vx, vy: tr.vy, tref: tr.t };
+    let st = 0, sx = 0, sy = 0; h.forEach(p => { st += p.t; sx += p.x; sy += p.y; }); const n = h.length, mt = st / n, mx = sx / n, my = sy / n;
+    let cxt = 0, cyt = 0, vt = 0; h.forEach(p => { cxt += (p.t - mt) * (p.x - mx); cyt += (p.t - mt) * (p.y - my); vt += (p.t - mt) * (p.t - mt); });
+    let vx = vt > 1e-6 ? cxt / vt : 0, vy = vt > 1e-6 ? cyt / vt : 0; const cap = tr.s * 10, sp = Math.hypot(vx, vy); if (sp > cap) { vx *= cap / sp; vy *= cap / sp; }
+    return { px: mx, py: my, vx, vy, tref: mt };
+  }
+  const predAt = (c, t) => ({ x: c.px + c.vx * (t - c.tref), y: c.py + c.vy * (t - c.tref) });
+  /* meilleur point plein-résolution autour de (x,y) (centre) : ressemblance + écart de couleur avec le joueur mémorisé */
+  function evalAt(tr, F, x, y) {
+    const s = tr.s, P0 = F.P0, xa = clamp(Math.round(x - s / 2), 0, P0.w - s), ya = clamp(Math.round(y - s / 2), 0, P0.h - s);
+    let best = -2, bx = xa, by = ya;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = clamp(xa + dx, 0, P0.w - s), yy = clamp(ya + dy, 0, P0.h - s), v = ncc(P0, tr.tpl0, xx, yy); if (v > best) { best = v; bx = xx; by = yy; } }
+    return { v: best, x: bx + s / 2, y: by + s / 2, dcol: sigDist(sig(patch(P0, bx + s / 2, by + s / 2, s), s), tr.sig) };
+  }
+  /* « blobs » qui ressemblent au joueur autour de (cx,cy) : maxima locaux de la corrélation à demi-résolution, repris à pleine résolution */
+  function cands(tr, F, cx, cy, Rpx, o, K) {
+    const s = tr.s, s1 = s >> 1, P1 = F.P1, P0 = F.P0, R1 = Math.ceil(Rpx / 2), c1x = Math.round(cx / 2 - s1 / 2), c1y = Math.round(cy / 2 - s1 / 2);
+    const xa = clamp(c1x - R1, 0, P1.w - s1), xb = clamp(c1x + R1, 0, P1.w - s1), ya = clamp(c1y - R1, 0, P1.h - s1), yb = clamp(c1y + R1, 0, P1.h - s1);
+    if (xa > xb || ya > yb) return [];
+    const m = scan(P1, tr.tpl1, xa, xb, ya, yb), nx = m.nx, ny = m.ny, mp = m.map, pk = [], lim = (o.thr || .6) * .7;
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+      const v = mp[y * nx + x]; if (v < lim) continue; let top = true;
+      for (let dy = -1; dy <= 1 && top; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue; if (mp[yy * nx + xx] > v) { top = false; break; } }
+      if (top) pk.push({ x: (m.xa + x) * 2 + s / 2, y: (m.ya + y) * 2 + s / 2, v });
+    }
+    pk.sort((a, b) => b.v - a.v);
+    const out = [], sep = s * (CROSS.csep || .6); for (const p of pk) { if (out.some(q => hyp(q, p) < sep)) continue; out.push(p); if (out.length >= (K || 5)) break; }
+    return out;
+  }
+  const CROSS = { maxA: 2.2, maxL: 1.3, wN: 3, wC: 6, wM: .5, dcolMax: .22, look: .1, contact: .8, sepAcc: .7, csep: .6, twin: 1.5, twinD: 1.2, twinOut: 1.5 };
+  function newCross(opts) { return Object.assign({ on: true, co: {}, ev: [], pend: {} }, opts || {}); }
+  /* attribution des blobs aux joueurs en traversée : la moins chère, et l'écart avec la suivante */
+  function assign(C, K, cst) {
+    let best = null, second = null; const used = new Array(K).fill(false), cur = new Array(C).fill(-1);
+    (function rec(i, acc) {
+      if (i === C) { const r = { a: cur.slice(), c: acc }; if (!best || acc < best.c) { second = best; best = r; } else if (!second || acc < second.c) second = r; return; }
+      for (let k = 0; k < K; k++) if (!used[k]) { used[k] = true; cur[i] = k; rec(i + 1, acc + cst[i][k]); used[k] = false; }
+    })(0, 0);
+    return { best, second };
+  }
+  /* une image pour tous les joueurs suivis : renvoie { id: {id,x,y,score,ok,amb,reason, coast?, reacq?, t0?} } */
+  function step(trs, ids, F, t, o, M) {
+    const res = {}, tolK = o.tolK || 3, mg = (TOL[tolK] || TOL[3]).mg;
+    for (const id of ids) {
+      if (M.co[id]) continue;
+      const tr = trs[id], was = Math.max(tr.score, ...(tr.hist || []).slice(-12).map(h => h.sc || 0)), r = track(tr, F, t, o);
+      res[id] = { id, x: r.x, y: r.y, score: r.score, ok: r.ok, amb: r.amb, reason: r.reason };
+      /* on retient quand un sosie (même couleur de maillot) a été vu tout près */
+      if (M.on && r.sec && r.second > o.thr * .7 && hyp(r.sec, { x: r.x, y: r.y }) < tr.s * 2.4 && evalAt(tr, F, r.sec.x, r.sec.y).dcol < CROSS.look) tr.twinT = t;
+      /* un sosie non suivi tout près (presque aussi ressemblant) : on ne peut plus être sûr de qui on suit, on traverse à l'aveugle plutôt que de risquer de glisser sur lui */
+      const twin = r.ok && M.on && r.sec && r.second > o.thr && r.amb < o.amb * CROSS.twin && hyp(r.sec, { x: r.x, y: r.y }) < tr.s * CROSS.twinD;
+      if ((r.ok && !twin) || !M.on) continue;
+      const near = r.sec && hyp(r.sec, { x: r.x, y: r.y }) < tr.s * 2.6, many = ids.some(q => q !== id && trs[q] && hyp(trs[q], tr) < tr.s * 2.2);
+      const go = twin || (r.reason === 'amb' && (near || many)) || ((r.reason === 'low' || r.reason === 'id') && was >= o.thr + .1);
+      if (!go) continue;
+      const tw = !many && (twin || near || t - (tr.twinT == null ? -9 : tr.twinT) < .8), f = lineFit(tr, t), c = Object.assign(f, { t0: t, tl: tr.t, xl: tr.x, yl: tr.y, tw, why: twin || tw ? 'amb' : r.reason, max: twin || tw || r.reason === 'amb' ? CROSS.maxA : CROSS.maxL });
+      M.co[id] = c; res[id] = Object.assign(res[id], { ok: true, coast: true, skip: true, score: 0, reason: '' }); const p = predAt(c, t); res[id].x = p.x; res[id].y = p.y;
+    }
+    /* un voisin qui lui ressemble (même maillot) est entraîné dans le croisement : sinon il pourrait glisser sans le dire sur le corps de l'autre */
+    if (M.on) for (const id of ids) {
+      if (M.co[id]) continue; const tr = trs[id];
+      const hit = ids.find(q => q !== id && M.co[q] && !(res[q] && res[q].ok === false) && sigDist(trs[q].sig, tr.sig) < CROSS.look && hyp(predAt(M.co[q], t), tr) < tr.s * 2.4);
+      if (!hit) continue;
+      const f = lineFit(tr, t), c = Object.assign(f, { t0: t, tl: tr.t, xl: tr.x, yl: tr.y, why: 'amb', max: CROSS.maxA }); M.co[id] = c; const p = predAt(c, t);
+      res[id] = { id, x: p.x, y: p.y, score: 0, ok: true, coast: true, skip: true, reason: '' };
+    }
+    /* deux joueurs qui se ressemblent et se recouvrent presque : on ne peut plus les distinguer, on les fait traverser ensemble sans attendre une erreur */
+    if (M.on) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      const a = ids[i], b = ids[j]; if (M.co[a] || M.co[b] || !trs[a] || !trs[b] || (res[a] && res[a].ok === false) || (res[b] && res[b].ok === false)) continue;
+      if (hyp(trs[a], trs[b]) >= trs[a].s * CROSS.contact || sigDist(trs[a].sig, trs[b].sig) >= CROSS.look) continue;
+      [a, b].forEach(id => { const tr = trs[id], f = lineFit(tr, t), c = Object.assign(f, { t0: t, tl: tr.t, xl: tr.x, yl: tr.y, why: 'amb', max: CROSS.maxA }); M.co[id] = c; const p = predAt(c, t); res[id] = { id, x: p.x, y: p.y, score: 0, ok: true, coast: true, skip: true, reason: '' }; });
+    }
+    const cids = ids.filter(id => M.co[id]);
+    /* ceux qui traversent déjà : délai dépassé ? sinon on cherche où ils sont ressortis */
+    const work = cids.filter(id => !(res[id] && res[id].coast && M.co[id].t0 === t));
+    work.forEach(id => {
+      const c = M.co[id], p = predAt(c, t);
+      if (t - c.t0 > c.max) { res[id] = { id, x: p.x, y: p.y, score: 0, ok: false, reason: c.why === 'amb' ? 'cross' : c.why, amb: 0 }; return; }
+      res[id] = { id, x: p.x, y: p.y, score: 0, ok: true, coast: true, skip: true, reason: '' };
+    });
+    const alive = work.filter(id => res[id].ok), groups = [];
+    alive.forEach(id => { const p = res[id]; const g = groups.find(G => G.some(q => hyp(q.p, p) < 3.5 * trs[id].s)); if (g) g.push({ id, p: { x: p.x, y: p.y } }); else groups.push([{ id, p: { x: p.x, y: p.y } }]); });
+    for (const G of groups) {
+      const s = trs[G[0].id].s; let C = [];
+      G.forEach(g => { const c = M.co[g.id], el = t - c.t0; cands(trs[g.id], F, g.p.x, g.p.y, s * Math.min(3.6, 1.5 + .9 * el), o).forEach(k => { if (!C.some(q => hyp(q, k) < s * Math.min(.5, CROSS.csep))) C.push({ x: k.x, y: k.y }); }); });
+      C = C.filter(k => !ids.some(q => !M.co[q] && res[q] && res[q].ok && hyp(res[q], k) < s * .7));
+      /* le sosie n'est pas suivi : tant qu'on ne voit pas distinctement deux « blobs » (donc le joueur ET son sosie), on ne peut pas savoir lequel est lequel */
+      if (C.length < G.length || (C.length <= G.length && G.some(g => M.co[g.id].tw))) { G.forEach(g => delete M.pend[g.id]); continue; }
+      const E = G.map(g => C.map(k => evalAt(trs[g.id], F, k.x, k.y)));
+      const cst = G.map((g, i) => C.map((k, j) => { const e = E[i][j]; return CROSS.wN * (1 - clamp(e.v, 0, 1)) + CROSS.wC * e.dcol + CROSS.wM * hyp(e, g.p) / s; }));
+      const A = assign(G.length, C.length, cst); if (!A.best) continue;
+      const margin = A.second ? A.second.c - A.best.c : 9, ev = G.map((g, i) => E[i][A.best.a[i]]);
+      let okAll = margin >= mg;
+      G.forEach((g, i) => { const e = ev[i]; if (e.v < o.thr - .1 || e.dcol > CROSS.dcolMax || hyp(e, g.p) > s * 4.5) okAll = false; });
+      /* sosie non suivi : on ne ré-accroche que s'il est bien à l'écart (sinon on risque de repartir sur lui juste après) */
+      G.forEach((g, i) => { if (M.co[g.id].tw) C.forEach((k, j) => { if (!A.best.a.includes(j) && hyp(k, ev[i]) < s * CROSS.twinOut) okAll = false; }); });
+      for (let i = 0; i < ev.length; i++) for (let j = i + 1; j < ev.length; j++) if (hyp(ev[i], ev[j]) < s * CROSS.sepAcc) okAll = false;
+      if (M.dbg) M.dbg({ t, ids: G.map(g => g.id), pred: G.map(g => g.p), C, cst, best: A.best, second: A.second, margin, okAll, E: E.map(r => r.map(e => [+e.v.toFixed(2), +e.dcol.toFixed(3)])) });
+      /* il faut que ce soit la même attribution deux images de suite */
+      const stable = G.every((g, i) => { const q = M.pend[g.id]; return q && hyp(q, ev[i]) < s * .5; });
+      G.forEach((g, i) => { M.pend[g.id] = okAll ? { x: ev[i].x, y: ev[i].y } : null; });
+      if (!(okAll && stable)) continue;
+      G.forEach((g, i) => {
+        const c = M.co[g.id], e = ev[i], tr = trs[g.id], dt = Math.max(1e-3, t - c.tl);
+        tr.x = e.x; tr.y = e.y; tr.t = t; tr.vx = clamp((e.x - c.xl) / dt, -tr.s * 10, tr.s * 10); tr.vy = clamp((e.y - c.yl) / dt, -tr.s * 10, tr.s * 10); tr.score = e.v;
+        tr.hist = [{ t: c.tl, x: c.xl, y: c.yl }, { t, x: e.x, y: e.y }];
+        M.ev.push({ id: g.id, t0: c.t0, t1: t, margin: +margin.toFixed(2), score: +e.v.toFixed(2), dcol: +e.dcol.toFixed(3), tl: c.tl });
+        delete M.co[g.id]; delete M.pend[g.id];
+        res[g.id] = { id: g.id, x: e.x, y: e.y, score: e.v, ok: true, reacq: true, t0: c.t0, tl: c.tl, margin, amb: margin };
+      });
+    }
+    return res;
+  }
   /* taille de la zone suivie (part de la largeur de l'image) : Petite / Moyenne / Grande */
   const ZF = { S: .034, M: .046, L: .062 };
-  return { frame, start, retarget, track, TOL, ZF, setW(a, b) { WSX = a; WSY = b; for (const k in wcache) delete wcache[k]; } };
+  return { frame, start, retarget, track, step, newCross, CROSS, TOL, ZF, setW(a, b) { WSX = a; WSY = b; for (const k in wcache) delete wcache[k]; } };
 })();
 
 /* ---- partie navigateur : lit la vidéo image par image et fait avancer les suivis ---- */
@@ -166,13 +297,14 @@ if (typeof document !== 'undefined') {
     const trackers = (prev && prev.trackers) || {};
     items.forEach(it => { trackers[it.id] = TRK.start(F, it.x * sz.w, it.y * sz.h, 24, t0); });
     let live = true, last = t0, rate = p.rate || .5, nBusy = 0, busy = 0, hid = null, lastAt = performance.now(), wd = 0;
+    const M = TRK.newCross({ on: p.cross !== false }), oo = Object.assign({}, o, { tolK: p.tol || 3 }), ids = items.map(it => it.id);
     v.muted = true; v.playbackRate = rate;
     /* fin de la vidéo ou lecture figée : plus aucune image n'arrive, il faut conclure sans attendre l'image suivante */
     const onEnded = () => end({ reason: 'end', t: v.currentTime });
     v.addEventListener('ended', onEnded);
     const watch = () => { wd = setTimeout(() => { if (!live) return; if (performance.now() - lastAt > 3500) end(v.ended ? { reason: 'end', t: v.currentTime } : { reason: 'error', why: 'La lecture de la vidéo s’est figée : relance le suivi.', t: v.currentTime }); else watch(); }, 500); };
     watch();
-    const end = (info) => { if (!live) return; live = false; clearTimeout(wd); v.removeEventListener('ended', onEnded); try { v.pause(); } catch (e) { } if (v.cancelVideoFrameCallback && hid) v.cancelVideoFrameCallback(hid); info.rate = rate; if (info.t != null && info.reason === 'lost') { try { v.currentTime = info.t; } catch (e) { } } cb.stop(info); };
+    const end = (info) => { if (!live) return; live = false; clearTimeout(wd); v.removeEventListener('ended', onEnded); try { v.pause(); } catch (e) { } if (v.cancelVideoFrameCallback && hid) v.cancelVideoFrameCallback(hid); info.rate = rate; info.cross = M.ev; info.coasting = Object.keys(M.co); if (info.t != null && info.reason === 'lost') { try { v.currentTime = info.t; } catch (e) { } } cb.stop(info); };
     const onFrame = (now, meta) => {
       if (!live) return;
       lastAt = performance.now();
@@ -180,16 +312,16 @@ if (typeof document !== 'undefined') {
       if (t > last + 1e-4) {
         const a = performance.now(); let f;
         try { f = TRK.grab(v, sz.w, sz.h); } catch (e) { end({ reason: 'error', why: 'Lecture de l’image impossible pour le suivi.' }); return; }
-        const res = []; let bad = null;
+        const res = [], rm = TRK.step(trackers, ids, f, t, oo, M); let bad = null;
         for (const it of items) {
-          const r = TRK.track(trackers[it.id], f, t, o);
-          res.push({ id: it.id, x: r.x / sz.w, y: r.y / sz.h, score: r.score, ok: r.ok, amb: r.amb, reason: r.reason });
+          const r = rm[it.id];
+          res.push({ id: it.id, x: r.x / sz.w, y: r.y / sz.h, score: r.score, ok: r.ok, amb: r.amb, reason: r.reason, skip: !!r.skip, reacq: !!r.reacq, tl: r.tl });
           if (!r.ok && !bad) bad = { id: it.id, reason: r.reason, x: r.x / sz.w, y: r.y / sz.h, score: r.score };
         }
         last = t; busy += performance.now() - a; nBusy++;
         if (bad) { end({ reason: 'lost', id: bad.id, why: bad.reason, t, x: bad.x, y: bad.y, score: bad.score, results: res }); return; }
         cb.frame(t, res);
-        if (t - t0 >= p.dur) { end({ reason: 'done', t }); return; }
+        if ((t - t0 >= p.dur && !Object.keys(M.co).length) || t - t0 >= p.dur + 3) { end({ reason: 'done', t }); return; } /* on ne s'arrête pas au milieu d'un croisement */
         /* vitesse : on accélère si le calcul est très léger, on ralentit s'il ne suit pas */
         if (nBusy % 12 === 0) { const per = 1000 / 30 / rate, load = (busy / nBusy) / per; if (load > .7 && rate > .1) rate = Math.max(.1, rate / 2); else if (load < .2 && rate < 1) rate = Math.min(1, rate * 2); v.playbackRate = rate; busy = 0; nBusy = 0; }
       }
