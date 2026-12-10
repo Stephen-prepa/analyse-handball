@@ -1,6 +1,19 @@
 'use strict';
 /* Vidéo depuis un lien (Google Drive, Dropbox ou lien direct) */
-const driveKey = () => ((S.settings && S.settings.driveKey) || '').trim();
+const driveKey = () => { const k = S.settings && S.settings.driveKey; return typeof k === 'string' ? k.trim() : ''; }; /* texte seulement (une ancienne version a pu y mettre un nombre) */
+/* la clé est un TEXTE : on l'enregistre telle quelle (sans espaces ni retours à la ligne) et on le confirme à l'écran */
+function linkKeyHtml() {
+  const k = driveKey();
+  if (!k) return '✗ <b>Aucune clé enregistrée.</b> Colle-la ci-dessus.';
+  const good = /^AIza[\w-]{30,}$/.test(k);
+  return (good ? '✓ <b>Clé enregistrée</b> (' : '⚠ <b>Enregistrée, mais elle a un format inhabituel</b> : une clé Google commence par AIza et fait 39 caractères (') + esc(k.slice(0, 4) + '…' + k.slice(-4)) + ', ' + k.length + ' caractères).';
+}
+function linkKeySave(v) {
+  S.settings.driveKey = String(v || '').replace(/\s+/g, ''); saveSettings();
+  const el = document.getElementById('dk-st'); if (el) el.innerHTML = linkKeyHtml();
+  const inp = document.getElementById('dk'); if (inp && inp.value !== S.settings.driveKey) inp.value = S.settings.driveKey;
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'dk') linkKeySave(e.target.value); }); /* dès qu'on colle : pas besoin de quitter le champ */
 
 function linkToUrl(raw) {
   raw = (raw || '').trim(); if (!raw) return { error: 'Colle un lien.' };
@@ -42,7 +55,7 @@ function dlgLink() {
   openDlg(`<h2>Ouvrir la vidéo depuis un lien</h2>
     <p class="hint">Colle un lien de partage <b>Google Drive</b> ou <b>Dropbox</b>, ou le lien direct d’un fichier vidéo (MP4). La vidéo se lit en continu, sans être stockée sur l’appareil.</p>
     <div class="list-row"><input id="lk-url" type="url" placeholder="https://drive.google.com/file/d/…" value="${esc(m.videoLink || '')}" aria-label="Lien de la vidéo"></div>
-    <p id="lk-key" class="hint">${driveKey() ? '✓ <b>Clé Google enregistrée</b> sur cet appareil (' + esc(driveKey().slice(0, 4) + '…' + driveKey().slice(-4)) + ').' : '✗ <b>Aucune clé Google enregistrée</b> sur cet appareil : colle-la dans Réglages › Vidéo depuis un lien › Clé Google.'}</p>
+    <p id="lk-key" class="hint">${driveKey() ? linkKeyHtml() + ' <span class="muted">(sur cet appareil)</span>' : '✗ <b>Aucune clé Google enregistrée</b> sur cet appareil : colle-la dans Réglages › Vidéo depuis un lien › Clé Google.'}</p>
     <p id="lk-err" class="hint" style="color:var(--red)"></p>
     <p id="lk-test" class="hint"></p>
     <p class="hint">Google Drive : clic droit sur la vidéo › Partager › « Toute personne disposant du lien » (lecteur), puis Copier le lien. Attention : toute personne qui a ce lien peut voir la vidéo.</p>
@@ -83,6 +96,7 @@ function linkCard() {
   return `<div class="card"><div class="card-h"><h2>Vidéo depuis un lien</h2></div>
     <p class="hint">Pour lire une vidéo Google Drive sans la télécharger, l’app a besoin d’une « clé Google » gratuite (à créer une seule fois). Dropbox et les liens directs n’en ont pas besoin.</p>
     <div class="list-row"><label for="dk" style="width:110px">Clé Google</label><input id="dk" type="text" value="${esc(S.settings.driveKey || '')}" data-set="driveKey" placeholder="AIza…" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+    <p id="dk-st" class="hint">${linkKeyHtml()}</p>
     <details class="mdet"><summary>Comment créer la clé (5 minutes, sans code)</summary>
       <ol class="hint" style="padding-left:20px;line-height:1.6">
         <li>Ouvre <b>console.cloud.google.com</b> et connecte-toi avec ton compte Google.</li>

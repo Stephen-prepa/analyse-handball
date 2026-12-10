@@ -792,6 +792,8 @@ document.addEventListener('change', e => {
     S.pickEq = t.value; renderPick();
   } else if (t.dataset.r) {
     const [i, f] = t.dataset.r.split('.'); S.roster[Number(i)][f] = t.value.trim(); saveRoster();
+  } else if (t.dataset.set === 'driveKey') {
+    linkKeySave(t.value);
   } else if (t.dataset.set) {
     const parts = t.dataset.set.split('.');
     if (parts.length === 1) { S.settings[parts[0]] = Math.max(1, Number(t.value) || DEFAULTS[parts[0]]); }
