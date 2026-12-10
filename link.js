@@ -47,8 +47,8 @@ document.addEventListener('DOMContentLoaded', () => {
     S.videoReady = false; document.getElementById('novideo').hidden = false;
     if (/drive\.google\.com|docs\.google\.com/.test(S.m && S.m.videoLink || '')) { /* lien Drive : on demande à Google pourquoi, et on l'affiche */
       toast('Google refuse de lire cette vidéo : je cherche pourquoi…', 4000);
-      linkDiag(S.m.videoLink).then(r => { dlgLink(); const o = document.getElementById('lk-test'); if (!o) return; o.style.color = r.ok ? 'var(--green, #3DDC97)' : 'var(--red)';
-        o.innerHTML = r.ok ? r.html + '<br>La clé et le fichier sont bons, mais la <b>lecture en continu</b> est refusée (Safari/réseau). Essaie de charger la vidéo en local : bouton « Choisir la vidéo du match › Fichiers › Drive ».' : r.html; });
+      linkDiag(S.m.videoLink, true).then(r => { dlgLink(); const o = document.getElementById('lk-test'); if (!o) return; o.style.color = r.ok ? 'var(--green, #3DDC97)' : 'var(--red)';
+        o.innerHTML = r.html + (r.ok ? '' : '<br>En attendant : « Choisir la vidéo du match › Fichiers › Drive » la charge sur l’appareil.'); });
       return;
     }
     toast('Impossible de lire ce lien. Vérifie qu’il est partagé (« toute personne disposant du lien ») et que c’est bien une vidéo MP4.', 6000);
@@ -78,7 +78,19 @@ document.addEventListener('click', e => {
 });
 
 /* interroge Google pour la clé + le fichier ; renvoie { ok, html } avec la raison exacte d'un refus (clé, API désactivée, adresse de l'app, partage…) */
-async function linkDiag(raw) {
+const LINK_MEDIA_ERR = { 1: 'lecture interrompue', 2: 'erreur réseau pendant le chargement', 3: 'décodage impossible (codec non pris en charge par cet appareil, ex. vidéo HEVC/H.265)', 4: 'source refusée ou format non reconnu (le serveur a répondu autre chose qu’une vidéo, ou l’adresse de l’app n’est pas autorisée pour la lecture)' };
+function linkProbe(id, key) {
+  return new Promise(res => {
+    const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.setAttribute('playsinline', ''); let done = false;
+    const fin = (ok, h) => { if (done) return; done = true; clearTimeout(tm); try { v.removeAttribute('src'); v.load(); } catch (e) { } res({ ok, html: h }); };
+    const hevc = v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ? 'oui' : 'non', h264 = v.canPlayType('video/mp4; codecs="avc1.640028"') ? 'oui' : 'non';
+    const tm = setTimeout(() => fin(false, '✗ <b>Test de lecture : pas de réponse en 20 s</b> (réseau lent ou bloqué). Lecture H.264 : ' + h264 + ' · H.265 : ' + hevc + '.'), 20000);
+    v.addEventListener('loadedmetadata', () => fin(true, '✓ <b>Test de lecture réussi</b> : ' + v.videoWidth + '×' + v.videoHeight + ', ' + Math.round(v.duration) + ' s. Appuie sur « Lire cette vidéo ».'));
+    v.addEventListener('error', () => { const c = v.error ? v.error.code : 0; fin(false, '✗ <b>Test de lecture refusé</b> : code ' + c + ' — ' + (LINK_MEDIA_ERR[c] || 'inconnu') + '.<br><span class="muted">Cet appareil lit le H.264 : ' + h264 + ' · le H.265 (HEVC) : ' + hevc + '.</span>'); });
+    v.src = 'https://www.googleapis.com/drive/v3/files/' + id + '?alt=media&key=' + encodeURIComponent(key); v.load();
+  });
+}
+async function linkDiag(raw, probe) {
   raw = (raw || '').trim(); let id = null;
   try { const u = new URL(raw), mt = /\/d\/([\w-]+)/.exec(u.pathname); id = mt ? mt[1] : u.searchParams.get('id'); } catch (e) { }
   if (!id) return { ok: false, html: 'Colle d’abord un lien Google Drive (« Partager › Copier le lien »).' };
@@ -86,6 +98,10 @@ async function linkDiag(raw) {
   try {
     const r = await fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=name,mimeType,size&supportsAllDrives=true&key=' + encodeURIComponent(key));
     const j = await r.json().catch(() => ({})), e = j.error || {}, why = ((e.errors && e.errors[0] && e.errors[0].reason) || '') + ' ' + (e.status || '') + ' ' + (e.message || '') + ' ' + JSON.stringify(e.details || '');
+    if (r.ok && probe) { /* même lecture que l'app, sur une vidéo « sonde » : on relève le code d'erreur exact du lecteur */
+      const pr = await linkProbe(id, key), mo = j.size ? ' · ' + Math.round(j.size / 1048576) + ' Mo' : '';
+      return { ok: pr.ok, html: '✓ Clé et fichier OK : « ' + esc(j.name || '') + ' »' + mo + '.<br>' + pr.html };
+    }
     if (r.ok) { const mo = j.size ? ' · ' + Math.round(j.size / 1048576) + ' Mo' : ''; return { ok: true, html: '✓ <b>La clé fonctionne</b> et le fichier est accessible : « ' + esc(j.name || '') + ' »' + mo + '. ' + (/video/.test(j.mimeType || '') ? '' : '<br>⚠ Ce fichier n’est pas reconnu comme une vidéo (' + esc(j.mimeType || '?') + ').') }; }
     if (/referer|referrer|HTTP_REFERRER/i.test(why)) return { ok: false, html: '✗ <b>La clé refuse l’adresse de l’app.</b> Dans la console Google Cloud : ta clé › Restrictions relatives aux applications › Sites web › ajoute <b>' + esc(location.origin) + '/*</b> (ou choisis « Aucune » pour tester).' };
     if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(why)) return { ok: false, html: '✗ <b>L’API Google Drive n’est pas activée</b> pour ce projet : console Google Cloud › API et services › Bibliothèque › « Google Drive API » › Activer.' };
@@ -98,8 +114,8 @@ async function linkDiag(raw) {
 async function linkTest() {
   const out = document.getElementById('lk-test'), er = document.getElementById('lk-err'); if (!out) return; if (er) er.textContent = '';
   out.style.color = 'var(--text)'; out.innerHTML = 'Test en cours…';
-  const r = await linkDiag(document.getElementById('lk-url').value);
-  out.style.color = r.ok ? 'var(--green, #3DDC97)' : 'var(--red)'; out.innerHTML = r.html + (r.ok ? ' Appuie sur « Lire cette vidéo ».' : '');
+  const r = await linkDiag(document.getElementById('lk-url').value, true);
+  out.style.color = r.ok ? 'var(--green, #3DDC97)' : 'var(--red)'; out.innerHTML = r.html;
 }
 function linkCard() {
   return `<div class="card"><div class="card-h"><h2>Vidéo depuis un lien</h2></div>
