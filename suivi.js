@@ -250,7 +250,7 @@ function svRow(a, st, thr) {
   return `<div class="trk-ar"><i class="trk-d" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i><span>${esc(annName(a))}</span>${bar}<span class="trk-s ${lost ? 'bad' : ''}" id="trk-s-${a.id}">${esc(stx)}</span></div>`;
 }
 /* ---- associer un outil à un joueur : 1 · on choisit le joueur, 2 · on touche l'outil → il est posé sur lui et le suit ---- */
-const SV_TOOLS = [['faisceau', 'Projecteur'], ['spot', 'Spot'], ['circle', 'Cercle'], ['arrow', 'Flèche'], ['line', 'Trait'], ['trainee', 'Traînées']];
+const SV_TOOLS = [['faisceau', 'Projecteur'], ['spot', 'Spot'], ['circle', 'Cercle'], ['arrow', 'Flèche'], ['line', 'Trait'], ['trainee', 'Traînées'], ['pilier', 'Pilier'], ['repere', 'Repère ▼']];
 /* le joueur choisi parmi ceux qu'on voit à cet instant (par défaut : le dernier touché, sinon le premier) */
 function svWho(ancs) { return ancs.find(a => a.id === SV.who) || ancs.find(a => a.id === A().follow) || ancs[0] || null; }
 function svAssocHtml(ancs) {
@@ -270,7 +270,8 @@ function svAssoc(kind) {
   const rg = ((p.trk && p.trk.r) || []).find(r => t >= r[0] - .1 && t <= r[1] + .1);
   let t1 = rg ? rg[1] : t + st.dur; if (t1 - t < 1) t1 = t + st.dur; t1 = svCap(t1);
   const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: kind, col: st.col, anim: st.anim, t0: t, t1 };
-  if (kind === 'circle' || kind === 'spot' || kind === 'faisceau') a.a = { x: s.x, y: s.y, r: kind === 'faisceau' ? .06 : kind === 'spot' ? .045 : .04 };
+  if (kind === 'circle' || kind === 'spot' || kind === 'faisceau' || kind === 'pilier') a.a = { x: s.x, y: s.y, r: kind === 'faisceau' ? .06 : kind === 'spot' ? .045 : kind === 'pilier' ? .04 : .04 };
+  else if (kind === 'repere') a.a = { x: s.x, y: Math.max(.03, s.y - .12), r: .02 }; /* la pointe un peu au-dessus de l'ancre (posée aux pieds) */
   else {
     /* flèche / trait : dans le sens de course du joueur s'il bouge, sinon une flèche qui le pointe d'en haut */
     const q = pjPos(p, Math.min(t + .6, Math.max(p.t1, t))), dx = q.x - s.x, dy = (q.y - s.y) * asp, L = Math.hypot(dx, dy);
@@ -281,7 +282,8 @@ function svAssoc(kind) {
     else a.a = kind === 'arrow' ? { x: s.x, y: Math.max(.02, s.y - .12 / asp), x2: s.x, y2: Math.max(.05, s.y - .03 / asp) } : { x: s.x + .03, y: s.y, x2: s.x + .15, y2: s.y };
   }
   if (ANN_FLOOR[kind]) a.k = st.persp;
-  if (kind === 'trainee') a.col = ANN_NOIR;
+  if (st.dl) a.dl = st.dl;
+  if (kind === 'trainee') a.col = ANN_NOIR; else if (ANN_TOOLCOL[kind] && st.colAuto) a.col = ANN_TOOLCOL[kind];
   a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t));
   annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
   toast('🔗 ' + ANN_NAMES[kind] + ' posé sur ' + annName(p) + ' : il le suit. Glisse-le pour le déplacer.', 4000);
