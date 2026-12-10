@@ -9,9 +9,10 @@ const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', pili
 const ANN_DL = [[0, 'Tout de suite'], [.5, '0,5 s'], [1, '1 s'], [1.5, '1,5 s'], [2, '2 s']];
 const ANN_TOOLCOL = { pilier: '#FFD83D', repere: '#FF4D4D', zone: '#FF4D4D', ribbon: '#FF4D4D' }; /* couleur proposée par outil tant qu'on n'a pas choisi la sienne */
 const ANN_RT = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1 }, ANN_RMIN = { faisceau: .05, pilier: .035, repere: .02 }; /* outils qu'on dessine d'un point + un rayon */
+const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1 }; /* dessins dont l'intérieur garde sa couleur sur le fond noir et blanc (sauf si a.kc === 0) */
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
-const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
+const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
 let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
 function annScrubTo(x) {
   const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
@@ -235,12 +236,13 @@ function annDrawFocus(g, a, t, R, al) {
   g.drawImage(v, R.x, R.y, R.w, R.h);
   g.globalCompositeOperation = 'saturation'; g.fillStyle = '#808080'; g.fillRect(R.x, R.y, R.w, R.h);
   g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(R.x, R.y, R.w, R.h);
-  const keep = annList().filter(p => p.type === 'pilier' && annOn(p, t) && annDelay(p, t) > 0);
-  if (keep.length) {
-    g.beginPath();
-    keep.forEach(p => { const P = annPilierGeo(p, annShown(p, t), R); g.rect(P.X - P.r, P.top, 2 * P.r, P.H); g.moveTo(P.X + P.r, P.Y); g.ellipse(P.X, P.Y, P.r, P.r * P.K, 0, 0, 7); });
-    g.clip(); g.drawImage(v, R.x, R.y, R.w, R.h);
-  }
+  annList().filter(p => ANN_KC[p.type] && p.kc !== 0 && annOn(p, t) && annDelay(p, t) > 0).forEach(p => {
+    const s = annShown(p, t); g.save(); g.beginPath();
+    if (p.type === 'pilier') { const P = annPilierGeo(p, s, R); g.rect(P.X - P.r, P.top, 2 * P.r, P.H); g.moveTo(P.X + P.r, P.Y); g.ellipse(P.X, P.Y, P.r, P.r * P.K, 0, 0, 7); }
+    else if (p.type === 'zone') { if (!p.pts || p.pts.length < 3) { g.restore(); return; } annZonePts(p, s, R).forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); }
+    else g.ellipse(R.x + s.x * R.w, R.y + s.y * R.h, s.r * R.w, s.r * R.w * annK(p), 0, 0, 7);
+    g.clip(); g.drawImage(v, R.x, R.y, R.w, R.h); g.restore();
+  });
   g.restore();
 }
 /* sous-titre : phrases en boîtes blanches arrondies, texte noir gras, retour à la ligne automatique ; a.a = centre du bloc */
@@ -395,6 +397,7 @@ function renderAnnTools() {
       ${annRowG('Couleur', '', cols)}
       ${annRowG('Animation', '', Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join(''))}
       ${annPerspRow(st, sel)}
+      ${annKcRow(st, sel)}
     </div></div>
     <div class="ann-grp"><div class="ann-gh"><i>2</i>Le temps</div><div class="ann-gb">
       ${annDelayRow(st, sel)}
@@ -417,6 +420,11 @@ function annDelayRow(st, sel) {
   return annRowG('Apparaît', 'après l’arrêt sur image', ANN_DL.map(([k, n]) => b2('dl', k, n, Math.abs(cur - k) < .01)).join(''));
 }
 const b2 = (attr, val, txt, on) => `<button class="btn small ${on ? 'primary' : ''}" type="button" data-ann="${attr}:${val}">${txt}</button>`;
+function annKcRow(st, sel) {
+  const t = sel ? sel.type : st.tool; if (!ANN_KC[t]) return '';
+  const on = sel ? sel.kc !== 0 : st.kc;
+  return annRowG('Couleur gardée', 'sur le fond N&B', [[1, 'Oui'], [0, 'Non']].map(([k, n]) => b2('kc', k, n, !!k === on)).join(''));
+}
 function annPerspRow(st, sel) {
   const t = sel ? sel.type : st.tool; if (!ANN_FLOOR[t]) return '';
   const cur = sel && ANN_FLOOR[sel.type] ? annK(sel) : st.persp;
@@ -451,7 +459,7 @@ function annToolHint(st, sel) {
   if (st.tool === 'repere' && !sel) return '<div class="ann-row ann-hint"><span>Touche <b>juste au-dessus de la tête</b> du joueur : la pointe du ▼ se pose là.</span></div>';
   if (st.tool === 'ribbon' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers l’arrivée</b> : grosse flèche à plat sur le sol. Tire le point blanc pour la courber.</span></div>';
   if (st.tool === 'soustitre' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo où placer le texte : tu tapes la phrase, elle se coupe toute seule en lignes (boîtes blanches).</span></div>';
-  if (st.tool === 'focus' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo : <b>le fond passe en noir et blanc</b>. Les <b>piliers</b> gardent leur couleur. Règle « Arrêt sur image » ci-dessus ; le fond se règle ensuite dans la frise.</span></div>';
+  if (st.tool === 'focus' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo : <b>le fond passe en noir et blanc</b>. Pose ensuite un <b>Pilier</b>, une <b>Zone</b> ou un <b>Cercle</b> : leur intérieur <b>garde sa couleur</b>. Sans eux, toute l’image reste grise.</span></div>';
   if (st.tool === 'bandeau' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo à l’endroit du bandeau : tu tapes le <b>titre</b> (blanc) puis le <b>sous-titre</b> (couleur choisie ci-dessus).</span></div>';
   if (st.tool === 'trainee' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers le joueur</b> : les traits effilés le suivent. Mets-le sur un joueur suivi pour qu’il l’accompagne.</span></div>';
   return sel ? '' : '<div class="ann-row ann-hint"><span>Glisse sur la vidéo pour dessiner.</span></div>';
@@ -561,6 +569,7 @@ document.addEventListener('click', e => {
     else delete st.sel.b; annSave();
   }
   else if (k === 'dl') { st.dl = Number(val); if (st.sel && st.sel.type !== 'joueur' && st.sel.type !== 'espace') { annPush(); if (st.dl) st.sel.dl = st.dl; else delete st.sel.dl; annSave(); } }
+  else if (k === 'kc') { st.kc = val === '1'; if (st.sel && ANN_KC[st.sel.type]) { annPush(); if (st.kc) delete st.sel.kc; else st.sel.kc = 0; annSave(); } }
   else if (k === 'zclose') annZoneClose(st, V().currentTime);
   else if (k === 'zundo') { if (st.zpts) st.zpts.pop(); }
   else if (k === 'zcancel') st.zpts = null;
@@ -625,14 +634,14 @@ function annZoneClose(st, t) {
   const z = st.zpts; if (!z || z.length < 3) { toast('Il faut au moins 3 coins.', 2500); return; }
   const cx = z.reduce((q, c) => q + c.x, 0) / z.length, cy = z.reduce((q, c) => q + c.y, 0) / z.length;
   annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: 'zone', col: st.col, anim: st.anim === 'tourne' ? 'fixe' : st.anim, t0: t, t1: Math.min(t + st.dur, V().duration || t + st.dur), a: { x: cx, y: cy }, pts: z.map(c => [c.x - cx, c.y - cy]) };
-  if (st.freeze) a.freeze = st.freeze; if (st.dl) a.dl = st.dl;
+  if (st.freeze) a.freeze = st.freeze; if (st.dl) a.dl = st.dl; if (!st.kc) a.kc = 0;
   st.zpts = null; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
 }
 /* fond noir et blanc : un « dessin » sans forme, qui grise la vidéo tant qu'il est affiché */
 function annAddFocus(t) {
   const st = A(); annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: 'focus', col: '#808080', anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), a: { x: .5, y: .5 } };
   if (st.freeze) a.freeze = st.freeze; if (st.dl) a.dl = st.dl;
-  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast('Fond noir et blanc posé. Ajoute des piliers pour garder des joueurs en couleur.', 3500);
+  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast('Fond noir et blanc posé. Il faut maintenant poser un Pilier, une Zone ou un Cercle : leur intérieur garde sa couleur.', 5000);
 }
 function annInit() {
   const cv = document.getElementById('annc'); if (!cv) return;
@@ -679,7 +688,7 @@ function annInit() {
     if (ANN_RT[st.tool]) a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(ANN_RMIN[st.tool] || .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else { if (len < .02) { renderAnnTools(); return; } a.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y }; }
     if (ANN_FLOOR[a.type]) a.k = st.persp;
-    if (st.dl) a.dl = st.dl;
+    if (st.dl) a.dl = st.dl; if (!st.kc && ANN_KC[a.type]) a.kc = 0;
     const nf = annNearAnchor({ x: a.a.x, y: a.a.y }, t); if (nf) { a.follow = nf.id; a.fo = Object.assign({}, annAnchor(nf, t)); }
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
     if (nf) toast('🔗 Ce dessin suit ' + annName(nf) + '. Ligne « Suit » pour changer ou arrêter.', 4000);
