@@ -2,8 +2,8 @@
 /* Stockage local (IndexedDB) + valeurs par défaut */
 
 /* numéro de version affiché dans l'app : à changer à chaque livraison (et le nom du cache dans sw.js) */
-const APP_VERSION='5b';
-const APP_CACHE = 'hb-analyse-v55';
+const APP_VERSION='5c';
+const APP_CACHE = 'hb-analyse-v56';
 
 const DB = (() => {
   let db;

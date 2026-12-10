@@ -503,3 +503,16 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 .trk-h2{font-weight:800;font-size:14px}
 .trk-dm{display:inline-flex;width:18px;height:18px;font-size:9px;vertical-align:middle;margin-right:2px}
 #anntools .trk-as .btn{min-height:40px;font-size:14px}
+
+/* v5c : panneau d'annotation en deux blocs (Le dessin / Le temps), titres bien visibles */
+#anntools .ann-grp{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:rgba(0,0,0,.14)}
+#anntools .ann-gh{display:flex;align-items:center;gap:9px;padding:6px 10px;background:var(--raised);border-bottom:1px solid var(--line);font-weight:800;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+#anntools .ann-gh i{font-style:normal;width:21px;height:21px;border-radius:50%;background:var(--accent);color:var(--ink);display:inline-grid;place-items:center;font-size:12px}
+#anntools .ann-gb{padding:7px 10px;display:flex;flex-direction:column;gap:7px}
+#anntools .ann-r{display:grid;grid-template-columns:118px 1fr;gap:8px;align-items:start}
+#anntools .ann-r+.ann-r{border-top:1px solid var(--line);padding-top:7px}
+#anntools .ann-lb{font-size:14px;font-weight:700;color:var(--text);padding-top:6px;line-height:1.2}
+#anntools .ann-lb small{display:block;font-size:11px;font-weight:500;color:var(--muted);margin-top:2px}
+#anntools .ann-bs{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+@media (max-width:720px){#anntools .ann-r{grid-template-columns:1fr;gap:3px}#anntools .ann-lb{padding-top:0}#anntools .ann-lb small{display:inline;margin:0 0 0 6px}}
+#anntools .ann-col[style*="14181F"]{border-color:#6b7c8e}

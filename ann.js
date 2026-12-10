@@ -389,13 +389,18 @@ function renderAnnTools() {
   const sel = st.sel, b = (attr, val, txt, on) => `<button class="btn small ${on ? 'primary' : ''}" type="button" data-ann="${attr}:${val}">${txt}</button>`;
   const list = [...annList()].sort((a, b) => a.t0 - b.t0);
   const sv = typeof svHtml === 'function' ? svHtml() : '', svTop = !!sv && svSt().state !== 'idle'; /* pendant un suivi (en cours, perdu, terminé) le bloc passe tout en haut : il doit être sous les yeux */
-  box.innerHTML = (svTop ? sv : '') + `<div class="ann-row"><span class="ann-l">Outil</span>${Object.keys(ANN_NAMES).map(k => b('tool', k, ANN_NAMES[k], st.tool === k)).join('')}
-      <span class="ann-l">Couleur</span>${ANN_COLS.map(c => `<button class="ann-col ${st.col === c ? 'on' : ''}" type="button" data-ann="col:${c}" style="background:${c}" aria-label="Couleur"></button>`).join('')}
-      <span class="ann-l">Reste</span>${[2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join('')}</div>
-    <div class="ann-row"><span class="ann-l">Animation</span>${Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join('')}</div>
-    ${annDelayRow(st, sel)}
-    ${annPerspRow(st, sel)}
-    <div class="ann-row"><span class="ann-l">Arrêt sur image</span>${Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join('')}</div>
+  const cols = ANN_COLS.map(c => `<button class="ann-col ${st.col === c ? 'on' : ''}" type="button" data-ann="col:${c}" style="background:${c}" aria-label="Couleur"></button>`).join('');
+  box.innerHTML = (svTop ? sv : '') + `<div class="ann-grp"><div class="ann-gh"><i>1</i>Le dessin</div><div class="ann-gb">
+      ${annRowG('Outil', '', Object.keys(ANN_NAMES).map(k => b('tool', k, ANN_NAMES[k], st.tool === k)).join(''))}
+      ${annRowG('Couleur', '', cols)}
+      ${annRowG('Animation', '', Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join(''))}
+      ${annPerspRow(st, sel)}
+    </div></div>
+    <div class="ann-grp"><div class="ann-gh"><i>2</i>Le temps</div><div class="ann-gb">
+      ${annDelayRow(st, sel)}
+      ${annRowG('Reste', 'durée affichée', [2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join(''))}
+      ${annRowG('Arrêt sur image', '', Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join(''))}
+    </div></div>
     ${annFollowRow(st, sel)}
     ${annToolHint(st, sel)}
     ${svTop ? '' : sv}
@@ -404,16 +409,18 @@ function renderAnnTools() {
     ${annFriseHtml(list, sel)}`;
   if (typeof svReveal === 'function') svReveal();
 }
+/* une ligne de réglage : titre bien visible à gauche (avec une précision en petit), boutons à droite */
+const annRowG = (label, sub, inner) => `<div class="ann-r"><div class="ann-lb">${label}${sub ? '<small>' + sub + '</small>' : ''}</div><div class="ann-bs">${inner}</div></div>`;
 function annDelayRow(st, sel) {
   const t = sel ? sel.type : st.tool; if (t === 'joueur' || t === 'espace') return '';
   const cur = sel ? (sel.dl || 0) : st.dl;
-  return `<div class="ann-row"><span class="ann-l">Apparaît</span>${ANN_DL.map(([k, n]) => b2('dl', k, n, Math.abs(cur - k) < .01)).join('')}<span class="muted" style="font-size:12px">après l’arrêt sur image : fait arriver les dessins l’un après l’autre</span></div>`;
+  return annRowG('Apparaît', 'après l’arrêt sur image', ANN_DL.map(([k, n]) => b2('dl', k, n, Math.abs(cur - k) < .01)).join(''));
 }
 const b2 = (attr, val, txt, on) => `<button class="btn small ${on ? 'primary' : ''}" type="button" data-ann="${attr}:${val}">${txt}</button>`;
 function annPerspRow(st, sel) {
   const t = sel ? sel.type : st.tool; if (!ANN_FLOOR[t]) return '';
   const cur = sel && ANN_FLOOR[sel.type] ? annK(sel) : st.persp;
-  return `<div class="ann-row"><span class="ann-l">Perspective</span>${ANN_PERSP.map(([k, n]) => `<button class="btn small ${Math.abs(cur - k) < .04 ? 'primary' : ''}" type="button" data-ann="persp:${k}">${n}</button>`).join('')}<span class="muted" style="font-size:12px">aplatissement à régler selon la hauteur de la caméra</span></div>`;
+  return annRowG('Perspective', 'dessins posés au sol', ANN_PERSP.map(([k, n]) => `<button class="btn small ${Math.abs(cur - k) < .04 ? 'primary' : ''}" type="button" data-ann="persp:${k}">${n}</button>`).join(''));
 }
 function annFollowRow(st, sel) {
   const frz = sel ? sel.freeze : st.freeze, plain = sel && sel.type !== 'joueur' && sel.type !== 'espace' && sel.type !== 'focus';
