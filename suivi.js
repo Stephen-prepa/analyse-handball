@@ -250,7 +250,7 @@ function svRow(a, st, thr) {
   return `<div class="trk-ar"><i class="trk-d" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i><span>${esc(annName(a))}</span>${bar}<span class="trk-s ${lost ? 'bad' : ''}" id="trk-s-${a.id}">${esc(stx)}</span></div>`;
 }
 /* ---- associer un outil à un joueur : 1 · on choisit le joueur, 2 · on touche l'outil → il est posé sur lui et le suit ---- */
-const SV_TOOLS = [['faisceau', 'Projecteur'], ['spot', 'Spot'], ['circle', 'Cercle'], ['arrow', 'Flèche'], ['line', 'Trait']];
+const SV_TOOLS = [['faisceau', 'Projecteur'], ['spot', 'Spot'], ['circle', 'Cercle'], ['arrow', 'Flèche'], ['line', 'Trait'], ['trainee', 'Traînées']];
 /* le joueur choisi parmi ceux qu'on voit à cet instant (par défaut : le dernier touché, sinon le premier) */
 function svWho(ancs) { return ancs.find(a => a.id === SV.who) || ancs.find(a => a.id === A().follow) || ancs[0] || null; }
 function svAssocHtml(ancs) {
@@ -274,9 +274,14 @@ function svAssoc(kind) {
   else {
     /* flèche / trait : dans le sens de course du joueur s'il bouge, sinon une flèche qui le pointe d'en haut */
     const q = pjPos(p, Math.min(t + .6, Math.max(p.t1, t))), dx = q.x - s.x, dy = (q.y - s.y) * asp, L = Math.hypot(dx, dy);
-    if (L > .012) { const ux = dx / L, uy = dy / L; a.a = { x: s.x + ux * .03, y: s.y + uy * .03 / asp, x2: s.x + ux * .15, y2: s.y + uy * .15 / asp }; }
+    if (kind === 'trainee') { /* traînées derrière le joueur : la tête sur lui, la queue d'où il vient */
+      const q0 = pjPos(p, Math.max(p.t0, t - .6)), bx = s.x - q0.x, by = (s.y - q0.y) * asp, M = Math.hypot(bx, by), ux = M > .012 ? bx / M : -1, uy = M > .012 ? by / M : 0;
+      a.a = { x: s.x - ux * .16, y: s.y - uy * .16 / asp, x2: s.x, y2: s.y };
+    } else if (L > .012) { const ux = dx / L, uy = dy / L; a.a = { x: s.x + ux * .03, y: s.y + uy * .03 / asp, x2: s.x + ux * .15, y2: s.y + uy * .15 / asp }; }
     else a.a = kind === 'arrow' ? { x: s.x, y: Math.max(.02, s.y - .12 / asp), x2: s.x, y2: Math.max(.05, s.y - .03 / asp) } : { x: s.x + .03, y: s.y, x2: s.x + .15, y2: s.y };
   }
+  if (ANN_FLOOR[kind]) a.k = st.persp;
+  if (kind === 'trainee') a.col = ANN_NOIR;
   a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t));
   annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
   toast('🔗 ' + ANN_NAMES[kind] + ' posé sur ' + annName(p) + ' : il le suit. Glisse-le pour le déplacer.', 4000);

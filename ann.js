@@ -1,9 +1,13 @@
 'use strict';
 /* Annotations sur la vidéo : cercle, spot, flèche, trait ; animées ; avec durée et mouvement */
-const ANN_COLS = ['#FF4D4D', '#FFD83D', '#3DDC97', '#5BC0EB', '#FFFFFF'];
-const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', arrow: 'Flèche', line: 'Trait', joueur: 'Joueur', espace: 'Espace' };
+const ANN_COLS = ['#FF4D4D', '#FFD83D', '#3DDC97', '#5BC0EB', '#FFFFFF', '#14181F'];
+const ANN_NOIR = '#14181F', ANN_CYAN = '#5BC0EB', ANN_FLOOR = { circle: 1, spot: 1, faisceau: 1, trainee: 1 }; /* dessins posés « au sol » : ils ont un aplatissement (perspective) */
+const ANN_K0 = { circle: 1, spot: .62, faisceau: .6, trainee: .6 }, ANN_PERSP = [[1, 'Rond'], [.85, 'Haute'], [.6, 'Moyenne'], [.42, 'Basse']];
+const ANN_FONT = '-apple-system,"Helvetica Neue","Segoe UI",Roboto,Arial,sans-serif';
+const annK = a => a.k !== undefined ? a.k : ANN_K0[a.type] || 1;
+const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', arrow: 'Flèche', line: 'Trait', trainee: 'Traînées', joueur: 'Joueur', espace: 'Espace', bandeau: 'Bandeau' };
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
-const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', undo: [], sel: null, follow: null, pair: null });
+const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, undo: [], sel: null, follow: null, pair: null });
 let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
 function annScrubTo(x) {
   const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
@@ -119,6 +123,23 @@ function annCurveHandle(a, t, R) {
 }
 /* texte d'un dessin : par défaut au-dessus (cercle, spot, projecteur) ou au milieu (flèche, trait) ; on peut le faire glisser (a.lo = décalage) */
 const annLR = {}; let annFrameN = 0;
+/* rectangle aux coins arrondis (chemin) */
+function annRR(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+/* bandeau : titre blanc + sous-titre de couleur, fond sombre arrondi, posé où on veut (a.a = centre) */
+function annDrawBandeau(g, a, s, R, u, fade, selected, t) {
+  const X = R.x + s.x * R.w, sub = a.sub || '', title = a.label || '', rise = (1 - Math.min(1, (t - a.t0) / .25)) * 10 * u;
+  g.save(); g.setLineDash([]); g.globalAlpha = fade; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  let f1 = 23 * u, f2 = 19 * u;
+  g.font = 'bold ' + f1 + 'px ' + ANN_FONT; const w1 = g.measureText(title).width; g.font = 'bold ' + f2 + 'px ' + ANN_FONT; const w2 = sub ? g.measureText(sub).width : 0;
+  const k = Math.min(1, (R.w * .92 - 44 * u) / (Math.max(w1, w2) || 1)); f1 *= k; f2 *= k; /* texte trop long : on réduit pour tenir dans l'image */
+  const w = Math.max(w1, w2) * k + 40 * u * k, h = (sub ? f1 + f2 + 26 * u * k : f1 + 22 * u * k), x = X - w / 2, y = R.y + s.y * R.h - h / 2 + rise, r = Math.min(12 * u, h / 2);
+  g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 10 * u; g.shadowOffsetY = 3 * u; g.fillStyle = 'rgba(12,16,22,.9)'; annRR(g, x, y, w, h, r); g.fill(); g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
+  g.fillStyle = '#fff'; g.font = 'bold ' + f1 + 'px ' + ANN_FONT; g.fillText(title, X, y + (sub ? 11 * u * k + f1 * .8 : (h + f1 * .72) / 2));
+  if (sub) { g.fillStyle = a.col === ANN_NOIR ? ANN_CYAN : a.col; g.font = 'bold ' + f2 + 'px ' + ANN_FONT; g.fillText(sub, X, y + h - 11 * u * k - f2 * .12); }
+  if (selected) { g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([6, 5]); annRR(g, x - 4, y - 4, w + 8, h + 8, r + 3); g.stroke(); }
+  g.restore();
+  if (g.canvas && g.canvas.id === 'annc') annLR[a.id] = { x: x - 6, y: y - 6, w: w + 12, h: h + 12, f: annFrameN };
+}
 function annDrawLabel(g, a, s, R, u, fade, selected) {
   const X = R.x + s.x * R.w, Y = R.y + s.y * R.h; let cx, cy;
   if (s.r !== undefined) { cx = X; cy = Y - s.r * R.w - 30 * u; }
@@ -126,7 +147,7 @@ function annDrawLabel(g, a, s, R, u, fade, selected) {
   if (a.lo) { cx += a.lo.x * R.w; cy += a.lo.y * R.h; }
   g.save(); g.setLineDash([]); g.globalAlpha = fade; g.font = 'bold ' + Math.round(20 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   const wd = g.measureText(a.label).width + 16 * u, hh = 28 * u;
-  g.fillStyle = '#000a'; g.fillRect(cx - wd / 2, cy - hh / 2, wd, hh); g.fillStyle = '#fff'; g.fillText(a.label, cx, cy + 7 * u);
+  g.fillStyle = 'rgba(12,16,22,.86)'; annRR(g, cx - wd / 2, cy - hh / 2, wd, hh, 8 * u); g.fill(); g.fillStyle = '#fff'; g.fillText(a.label, cx, cy + 7 * u);
   if (selected) { g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(cx - wd / 2 - 3, cy - hh / 2 - 3, wd + 6, hh + 6); }
   g.restore();
   if (g.canvas && g.canvas.id === 'annc') annLR[a.id] = { x: cx - wd / 2 - 6, y: cy - hh / 2 - 6, w: wd + 12, h: hh + 12, f: annFrameN };
@@ -140,35 +161,50 @@ function annDraw(g, a, t, R, phase, selected) {
   if (t < a.t0 || t > a.t1) return;
   /* arrêt sur image : le dessin n'est là que pendant l'arrêt (et en pause en mode annotation, pour le retoucher) ; il disparaît à la reprise, sauf s'il suit un joueur ou un espace */
   if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !(A().on && V().paused) && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return;
-  const fade = (a.type === 'faisceau' || a.freeze || (A().on && V().paused)) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
+  const fade = (a.type === 'faisceau' || a.freeze || (a.type === 'bandeau' && V().paused) || (A().on && V().paused)) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25), loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
   if (a.type === 'espace') { annDrawSpace(g, a, t, R, al, selected, loc); return; }
   const s = annShown(a, t), px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280;
+  if (a.type === 'bandeau') { annDrawBandeau(g, a, s, R, u, al, selected, t); return; }
   g.save(); g.globalAlpha = al; g.strokeStyle = a.col; g.fillStyle = a.col; g.lineWidth = Math.max(2, 6 * u); g.lineCap = 'round';
   if (a.anim === 'tourne') { g.setLineDash([18 * u, 14 * u]); g.lineDashOffset = -loc * 70 * u; }
   const X = px(s.x), Y = py(s.y);
   if (a.type === 'circle' || a.type === 'spot' || a.type === 'faisceau') {
     let r = s.r * R.w; if (a.anim === 'pulse') r *= 1 + .12 * Math.sin(loc * 7);
     if (a.type === 'circle') {
-      g.beginPath(); g.arc(X, Y, r, 0, 7); g.stroke();
-      if (a.anim === 'pulse') { g.globalAlpha = al * .35; g.beginPath(); g.arc(X, Y, r * 1.35, 0, 7); g.stroke(); }
+      const K = annK(a); g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.stroke();
+      if (a.anim === 'pulse') { g.globalAlpha = al * .35; g.beginPath(); g.ellipse(X, Y, r * 1.35, r * 1.35 * K, 0, 0, 7); g.stroke(); }
     } else if (a.type === 'faisceau') {
-      /* projecteur du plafond : un faisceau qui descend du haut de l'image jusqu'à une tache de lumière au sol */
-      const k = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, top = R.y, yb = lerp(top, Y, k), w0 = r * .28, wb = lerp(w0, r, k);
+      /* projecteur du plafond : un seul bloc de lumière (faisceau + tache au sol aplatie), qui éclaircit l'image au lieu de la grisonner */
+      const k = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, K = annK(a), top = R.y, yb = lerp(top, Y, k), w0 = r * .38, wb = lerp(w0, r, k);
       if (Y > top + 2) {
-        const lg = g.createLinearGradient(0, top, 0, Y); lg.addColorStop(0, a.col + 'c0'); lg.addColorStop(1, a.col + '38');
-        g.fillStyle = lg; g.beginPath(); g.moveTo(X - w0, top); g.lineTo(X + w0, top); g.lineTo(X + wb, yb); g.lineTo(X - wb, yb); g.closePath(); g.fill();
+        g.save(); g.globalCompositeOperation = 'screen';
+        const lg = g.createLinearGradient(0, top, 0, Y); lg.addColorStop(0, a.col + '33'); lg.addColorStop(.6, a.col + '6b'); lg.addColorStop(1, a.col + '8c');
+        g.fillStyle = lg; g.setLineDash([]); g.beginPath(); g.moveTo(X - w0, top); g.lineTo(X + w0, top); g.lineTo(X + wb, yb);
+        if (k >= 1) g.ellipse(X, Y, r, r * K, 0, 0, Math.PI); else g.lineTo(X - wb, yb);
+        g.closePath(); g.fill(); g.restore();
       }
       if (k > .5) {
-        g.globalAlpha = al * Math.min(1, (k - .5) * 2);
-        const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '77'); gr.addColorStop(1, a.col + '00');
-        g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
+        g.save(); g.globalAlpha = al * Math.min(1, (k - .5) * 2);
+        g.globalCompositeOperation = 'screen'; g.fillStyle = a.col + '4d'; g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.fill();
+        g.globalCompositeOperation = 'source-over'; g.lineWidth = Math.max(1.5, 2.2 * u); g.strokeStyle = a.col + 'c0'; g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.stroke(); g.restore();
       }
     } else {
       const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '66'); gr.addColorStop(1, a.col + '00');
-      g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * .62, 0, 0, 7); g.fill();
+      g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * annK(a), 0, 0, 7); g.fill();
+    }
+  } else if (a.type === 'trainee') {
+    /* traînées : traits effilés parallèles (fins à la queue, épais côté joueur), à plat sur le sol ; a.a = de la queue (x,y) vers la tête (x2,y2) */
+    const kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, X2 = lerp(X, px(s.x2), kk), Y2 = lerp(Y, py(s.y2), kk), dx = X2 - X, dy = Y2 - Y, L = Math.hypot(dx, dy);
+    if (L > 3) {
+      const ux = dx / L, uy = dy / L, nx = -uy, ny = ux, n = 5, gap = 11 * u * (annK(a) / .6), wmax = 5.5 * u;
+      g.setLineDash([]); g.globalAlpha = al * .93; g.fillStyle = a.col;
+      for (let i = 0; i < n; i++) {
+        const c = i - (n - 1) / 2, ac = Math.abs(c) / ((n - 1) / 2), len = L * (1 - .3 * ac), sx = X2 - ux * len, sy = Y2 - uy * len, off = c * gap, ax = sx + nx * off * .85, ay = sy + ny * off * .85, bx = X2 + nx * off, by = Y2 + ny * off, w = wmax * (1 - .3 * ac) / 2;
+        g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx + nx * w, by + ny * w); g.lineTo(bx + ux * w, by + uy * w); g.lineTo(bx - nx * w, by - ny * w); g.closePath(); g.fill();
+      }
     }
   } else {
     /* flèche / trait : droit, ou courbe (a.cv = décalage du point de contrôle par rapport au milieu) ; « Se dessine » trace la courbe peu à peu */
@@ -205,7 +241,7 @@ function annFrame() {
   }
   if (annDrag) {
     /* aperçu réel pendant qu'on dessine : on voit le vrai dessin (couleur, forme) et deux repères précis */
-    const d = annDrag, p = { x: (d.x - R.x) / R.w, y: (d.y - R.y) / R.h }, tmp = { type: st.tool, col: st.col, anim: 'fixe', t0: t - 1, t1: t + 99 };
+    const d = annDrag, p = { x: (d.x - R.x) / R.w, y: (d.y - R.y) / R.h }, tmp = { type: st.tool, col: st.col, anim: 'fixe', t0: t - 1, t1: t + 99, k: st.persp };
     if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') tmp.a = { x: d.p0.x, y: d.p0.y, r: Math.max(st.tool === 'faisceau' ? .05 : .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else tmp.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y };
     annDraw(g, tmp, t, R, 0, false);
@@ -230,6 +266,7 @@ function renderAnnTools() {
       <span class="ann-l">Couleur</span>${ANN_COLS.map(c => `<button class="ann-col ${st.col === c ? 'on' : ''}" type="button" data-ann="col:${c}" style="background:${c}" aria-label="Couleur"></button>`).join('')}
       <span class="ann-l">Reste</span>${[2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join('')}</div>
     <div class="ann-row"><span class="ann-l">Animation</span>${Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join('')}</div>
+    ${annPerspRow(st, sel)}
     <div class="ann-row"><span class="ann-l">Arrêt sur image</span>${Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join('')}</div>
     ${annFollowRow(st, sel)}
     ${annToolHint(st, sel)}
@@ -238,6 +275,11 @@ function renderAnnTools() {
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
     ${annFriseHtml(list, sel)}`;
   if (typeof svReveal === 'function') svReveal();
+}
+function annPerspRow(st, sel) {
+  const t = sel ? sel.type : st.tool; if (!ANN_FLOOR[t]) return '';
+  const cur = sel && ANN_FLOOR[sel.type] ? annK(sel) : st.persp;
+  return `<div class="ann-row"><span class="ann-l">Perspective</span>${ANN_PERSP.map(([k, n]) => `<button class="btn small ${Math.abs(cur - k) < .04 ? 'primary' : ''}" type="button" data-ann="persp:${k}">${n}</button>`).join('')}<span class="muted" style="font-size:12px">aplatissement à régler selon la hauteur de la caméra</span></div>`;
 }
 function annFollowRow(st, sel) {
   const frz = sel ? sel.freeze : st.freeze, plain = sel && sel.type !== 'joueur' && sel.type !== 'espace';
@@ -260,6 +302,8 @@ function annToolHint(st, sel) {
     const p = st.pair && annById(st.pair);
     return `<div class="ann-row ann-hint"><span>${p ? 'Joueur ' + esc(String(p.label || p.n)) + ' choisi : touche <b>le 2e joueur</b>.' : 'Touche <b>2 points joueurs</b> pour créer l’espace entre eux. <span class="muted">Pose d’abord les joueurs avec l’outil « Joueur ».</span>'}</span></div>`;
   }
+  if (st.tool === 'bandeau' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo à l’endroit du bandeau : tu tapes le <b>titre</b> (blanc) puis le <b>sous-titre</b> (couleur choisie ci-dessus).</span></div>';
+  if (st.tool === 'trainee' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers le joueur</b> : les traits effilés le suivent. Mets-le sur un joueur suivi pour qu’il l’accompagne.</span></div>';
   return sel ? '' : '<div class="ann-row ann-hint"><span>Glisse sur la vidéo pour dessiner.</span></div>';
 }
 function annFriseHtml(list, sel) {
@@ -337,7 +381,7 @@ document.addEventListener('click', e => {
   const st = A();
   if (t.id === 'annbtn') { annSet(!st.on); return; }
   const [k, v] = t.dataset.ann.split(':'); const val = t.dataset.ann.slice(k.length + 1);
-  if (k === 'tool') { st.tool = val; st.sel = null; st.pair = null; if (val !== 'joueur') st.follow = null; } else if (k === 'col') { st.col = val; if (st.sel) { annPush(); st.sel.col = val; annSave(); } }
+  if (k === 'tool') { st.tool = val; st.sel = null; st.pair = null; if (val !== 'joueur') st.follow = null; if (val === 'trainee') st.col = ANN_NOIR; else if (val === 'bandeau') st.col = ANN_CYAN; else if (st.col === ANN_NOIR) st.col = ANN_COLS[0]; } else if (k === 'col') { st.col = val; if (st.sel) { annPush(); st.sel.col = val; annSave(); } }
   else if (k === 'anim') { st.anim = val; if (st.sel) { annPush(); st.sel.anim = val; annSave(); } }
   else if (k === 'dur') { st.dur = Number(val); if (st.sel) { annPush(); st.sel.t1 = st.sel.type === 'joueur' ? st.sel.kf[st.sel.kf.length - 1].t + st.dur : st.sel.t0 + st.dur; annSave(); } }
   else if (k === 'step') { const v = V(); v.pause(); v.currentTime = Math.max(0, Math.min(v.duration || 1e9, v.currentTime + Number(val))); setTimeout(renderAnnTools, 60); return; }
@@ -361,6 +405,8 @@ document.addEventListener('click', e => {
     annPush(); if (val === '1') { if (!st.sel.b) st.sel.b = JSON.parse(JSON.stringify(st.sel.a)); toast('Déplace le dessin à sa position de fin (la vidéo doit être plus loin dans le temps).', 3500); }
     else delete st.sel.b; annSave();
   }
+  else if (k === 'persp') { st.persp = Number(val); if (st.sel && ANN_FLOOR[st.sel.type]) { annPush(); st.sel.k = st.persp; annSave(); } }
+  else if (k === 'label' && st.sel && st.sel.type === 'bandeau') { const ti = prompt('Titre du bandeau :', st.sel.label || ''); if (ti !== null && ti.trim()) { const su = prompt('Sous-titre (vide = aucun) :', st.sel.sub || ''); annPush(); st.sel.label = ti.trim(); if (su !== null) st.sel.sub = su.trim(); annSave(); } }
   else if (k === 'label' && st.sel) { const s = prompt('Texte affiché avec le dessin (vide = aucun) :', st.sel.label || ''); if (s !== null) { annPush(); st.sel.label = s.trim(); annSave(); } }
   renderAnnTools();
 });
@@ -401,6 +447,13 @@ function annPlayerTap(st, p, t) {
   }
   return true;
 }
+/* bandeau : on touche la vidéo à l'endroit voulu, puis on tape le titre et (facultatif) le sous-titre */
+function annAddBandeau(p, t) {
+  const st = A(), ti = prompt('Titre du bandeau (ex. La 3:3 sort sur le porteur) :', ''); if (ti === null || !ti.trim()) return;
+  const su = prompt('Sous-titre (facultatif, en couleur) :', '');
+  annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: 'bandeau', col: st.col, anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), label: ti.trim(), sub: (su || '').trim(), a: { x: p.x, y: p.y }, freeze: 0 };
+  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast('Bandeau posé. Glisse-le pour le déplacer ; « Texte » pour le modifier.', 3500);
+}
 function annInit() {
   const cv = document.getElementById('annc'); if (!cv) return;
   cv.addEventListener('pointerdown', e => {
@@ -413,12 +466,14 @@ function annInit() {
       if (Math.hypot(e.clientX - rc.left - hp.x, e.clientY - rc.top - hp.y) < 22) { annMove = { snap: JSON.stringify(annList()), a: sl, curve: true }; return; }
     }
     const lh = annLabelHit(e.clientX, e.clientY);
+    if (lh && lh.type === 'bandeau') { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, p0: p, o: JSON.parse(JSON.stringify(lh.a)), toEnd: false }; renderAnnTools(); return; }
     if (lh) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, label: true, p0: p, o: Object.assign({ x: 0, y: 0 }, lh.lo) }; renderAnnTools(); return; }
     const h = annHit(p, t);
     if (h && h.type === 'joueur') { annPlayerGrab(st, h, p, t); renderAnnTools(); return; }
     if (h && h.type === 'espace') { st.sel = h; renderAnnTools(); return; }
     if (h) { st.sel = h; const geo = annGeo(h, t); annMove = { snap: JSON.stringify(annList()), a: h, p0: p, o: JSON.parse(JSON.stringify(h.b && t > (h.t0 + h.t1) / 2 ? h.b : h.a)), toEnd: !!(h.b && t > (h.t0 + h.t1) / 2) }; renderAnnTools(); return; }
     st.sel = null; const r = cv.getBoundingClientRect();
+    if (st.tool === 'bandeau') { annAddBandeau(p, t); return; }
     if (st.tool === 'joueur' || st.tool === 'espace') { renderAnnTools(); return; }
     annDrag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, p0: p }; renderAnnTools();
   });
@@ -440,6 +495,7 @@ function annInit() {
     const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: st.tool, col: st.col, anim: st.anim, t0: t, t1: Math.min(t + st.dur, V().duration || t + st.dur) };
     if (st.tool === 'circle' || st.tool === 'spot' || st.tool === 'faisceau') a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(st.tool === 'faisceau' ? .05 : .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else { if (len < .02) { renderAnnTools(); return; } a.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y }; }
+    if (ANN_FLOOR[a.type]) a.k = st.persp;
     const nf = annNearAnchor({ x: a.a.x, y: a.a.y }, t); if (nf) { a.follow = nf.id; a.fo = Object.assign({}, annAnchor(nf, t)); }
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
     if (nf) toast('🔗 Ce dessin suit ' + annName(nf) + '. Ligne « Suit » pour changer ou arrêter.', 4000);
