@@ -9,7 +9,7 @@ const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', pili
 const ANN_DL = [[0, 'Tout de suite'], [.5, '0,5 s'], [1, '1 s'], [1.5, '1,5 s'], [2, '2 s']];
 const ANN_TOOLCOL = { pilier: '#FFD83D', repere: '#FF4D4D', zone: '#FF4D4D', ribbon: '#FF4D4D' }; /* couleur proposée par outil tant qu'on n'a pas choisi la sienne */
 const ANN_RT = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1 }, ANN_RMIN = { faisceau: .05, pilier: .035, repere: .02 }; /* outils qu'on dessine d'un point + un rayon */
-const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1 }; /* dessins dont l'intérieur garde sa couleur sur le fond noir et blanc (sauf si a.kc === 0) */
+const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessins dont l'intérieur garde sa couleur sur le fond noir et blanc (sauf si a.kc === 0) */
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
@@ -240,6 +240,11 @@ function annDrawFocus(g, a, t, R, al) {
     const s = annShown(p, t); g.save(); g.beginPath();
     if (p.type === 'pilier') { const P = annPilierGeo(p, s, R); g.rect(P.X - P.r, P.top, 2 * P.r, P.H); g.moveTo(P.X + P.r, P.Y); g.ellipse(P.X, P.Y, P.r, P.r * P.K, 0, 0, 7); }
     else if (p.type === 'zone') { if (!p.pts || p.pts.length < 3) { g.restore(); return; } annZonePts(p, s, R).forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); }
+    else if (p.type === 'faisceau') { /* le faisceau (du plafond jusqu'au sol) + la tache au sol */
+      const r = s.r * R.w, X = R.x + s.x * R.w, Y = R.y + s.y * R.h, kk = p.anim === 'trace' ? Math.min(1, (t - p.t0) / .9) : 1, yb = lerp(R.y, Y, kk), w0 = r * .38, wb = lerp(w0, r, kk);
+      g.moveTo(X - w0, R.y); g.lineTo(X + w0, R.y); g.lineTo(X + wb, yb); g.lineTo(X - wb, yb); g.closePath();
+      if (kk >= 1) { g.moveTo(X + r, Y); g.ellipse(X, Y, r, r * annK(p), 0, 0, 7); }
+    }
     else g.ellipse(R.x + s.x * R.w, R.y + s.y * R.h, s.r * R.w, s.r * R.w * annK(p), 0, 0, 7);
     g.clip(); g.drawImage(v, R.x, R.y, R.w, R.h); g.restore();
   });
@@ -459,7 +464,7 @@ function annToolHint(st, sel) {
   if (st.tool === 'repere' && !sel) return '<div class="ann-row ann-hint"><span>Touche <b>juste au-dessus de la tête</b> du joueur : la pointe du ▼ se pose là.</span></div>';
   if (st.tool === 'ribbon' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers l’arrivée</b> : grosse flèche à plat sur le sol. Tire le point blanc pour la courber.</span></div>';
   if (st.tool === 'soustitre' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo où placer le texte : tu tapes la phrase, elle se coupe toute seule en lignes (boîtes blanches).</span></div>';
-  if (st.tool === 'focus' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo : <b>le fond passe en noir et blanc</b>. Pose ensuite un <b>Pilier</b>, une <b>Zone</b> ou un <b>Cercle</b> : leur intérieur <b>garde sa couleur</b>. Sans eux, toute l’image reste grise.</span></div>';
+  if (st.tool === 'focus' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo : <b>le fond passe en noir et blanc</b>. Pose ensuite un <b>Projecteur</b>, un <b>Pilier</b>, une <b>Zone</b> ou un <b>Cercle</b> : leur intérieur <b>garde sa couleur</b>. Sans eux, toute l’image reste grise.</span></div>';
   if (st.tool === 'bandeau' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo à l’endroit du bandeau : tu tapes le <b>titre</b> (blanc) puis le <b>sous-titre</b> (couleur choisie ci-dessus).</span></div>';
   if (st.tool === 'trainee' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers le joueur</b> : les traits effilés le suivent. Mets-le sur un joueur suivi pour qu’il l’accompagne.</span></div>';
   return sel ? '' : '<div class="ann-row ann-hint"><span>Glisse sur la vidéo pour dessiner.</span></div>';
@@ -641,7 +646,7 @@ function annZoneClose(st, t) {
 function annAddFocus(t) {
   const st = A(); annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: 'focus', col: '#808080', anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), a: { x: .5, y: .5 } };
   if (st.freeze) a.freeze = st.freeze; if (st.dl) a.dl = st.dl;
-  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast('Fond noir et blanc posé. Il faut maintenant poser un Pilier, une Zone ou un Cercle : leur intérieur garde sa couleur.', 5000);
+  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast('Fond noir et blanc posé. Il faut maintenant poser un Projecteur, un Pilier, une Zone ou un Cercle : leur intérieur garde sa couleur.', 5000);
 }
 function annInit() {
   const cv = document.getElementById('annc'); if (!cv) return;
