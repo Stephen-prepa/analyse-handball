@@ -9,6 +9,10 @@ const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', pili
 const ANN_DL = [[0, 'Tout de suite'], [.5, '0,5 s'], [1, '1 s'], [1.5, '1,5 s'], [2, '2 s']];
 const ANN_TOOLCOL = { pilier: '#FFD83D', repere: '#FF4D4D', zone: '#FF4D4D', ribbon: '#FF4D4D' }; /* couleur proposée par outil tant qu'on n'a pas choisi la sienne */
 const ANN_RT = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1 }, ANN_RMIN = { faisceau: .05, pilier: .035, repere: .02 }; /* outils qu'on dessine d'un point + un rayon */
+/* fond N&B actif à l'instant t ? alors un dessin qui garde la couleur n'est teinté que très légèrement : on doit voir les vraies couleurs, avec juste un contour */
+let annKT = 1;
+const annKt = (a, t) => (ANN_KC[a.type] && a.kc !== 0 && annList().some(f => f.type === 'focus' && annOn(f, t) && annDelay(f, t) > 0)) ? .22 : 1;
+const annHex = (c, k) => c + Math.max(0, Math.min(255, Math.round(k * annKT))).toString(16).padStart(2, '0');
 const ANN_SZ_H = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1, zone: 1 };
 const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessins dont l'intérieur garde sa couleur sur le fond noir et blanc (sauf si a.kc === 0) */
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
@@ -190,10 +194,10 @@ function annPilierGeo(a, s, R, kk) {
 function annDrawPilier(g, a, s, R, al, loc) {
   const kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, P = annPilierGeo(a, s, R, kk), c = a.col, lw = Math.max(1.2, R.w * .0026);
   g.save(); g.setLineDash([]); g.globalAlpha = al;
-  const gr = g.createLinearGradient(0, P.top, 0, P.Y); gr.addColorStop(0, c + '1f'); gr.addColorStop(1, c + '66');
+  const gr = g.createLinearGradient(0, P.top, 0, P.Y); gr.addColorStop(0, annHex(c, 0x1f)); gr.addColorStop(1, annHex(c, 0x66));
   g.fillStyle = gr; g.fillRect(P.X - P.r, P.top, 2 * P.r, P.H);
   g.strokeStyle = c + 'dd'; g.lineWidth = lw; g.beginPath(); g.moveTo(P.X - P.r, P.top); g.lineTo(P.X - P.r, P.Y); g.moveTo(P.X + P.r, P.top); g.lineTo(P.X + P.r, P.Y); g.stroke();
-  g.beginPath(); g.ellipse(P.X, P.Y, P.r, P.r * P.K, 0, 0, 7); g.fillStyle = c + '55'; g.fill();
+  g.beginPath(); g.ellipse(P.X, P.Y, P.r, P.r * P.K, 0, 0, 7); g.fillStyle = annHex(c, 0x55); g.fill();
   if (a.anim === 'tourne') { g.setLineDash([14 * R.w / 1280, 10 * R.w / 1280]); g.lineDashOffset = -loc * 60 * R.w / 1280; }
   g.lineWidth = Math.max(2.2, R.w * .0055); g.strokeStyle = c; g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 3; g.stroke();
   g.restore();
@@ -210,7 +214,7 @@ function annZonePath(g, P) { g.beginPath(); P.forEach((q, i) => i ? g.lineTo(q[0
 function annDrawZone(g, a, s, R, al, loc) {
   if (!a.pts || a.pts.length < 3) return;
   const P = annZonePts(a, s, R), c = a.col, kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), sp = Math.max(5, R.w * .011);
-  g.save(); g.setLineDash([]); g.globalAlpha = al * kk; annZonePath(g, P); g.fillStyle = c + '2e'; g.fill();
+  g.save(); g.setLineDash([]); g.globalAlpha = al * kk; annZonePath(g, P); g.fillStyle = annHex(c, 0x2e); g.fill();
   g.save(); g.clip(); g.strokeStyle = c + 'bb'; g.lineWidth = Math.max(1, R.w * .0028); g.beginPath();
   for (let k = x0 - (y1 - y0); k < x1; k += sp) { g.moveTo(k, y1); g.lineTo(k + (y1 - y0), y0); } g.stroke(); g.restore();
   annZonePath(g, P); g.lineJoin = 'round'; g.lineWidth = Math.max(2, R.w * .0042); g.strokeStyle = c; g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.stroke(); g.restore();
@@ -300,6 +304,7 @@ function annSizeRow(st, sel) {
 function annDraw(g, a, t, R, phase, selected) {
   if (!annOn(a, t)) return;
   const dk = annDelay(a, t); if (dk <= 0) return;
+  annKT = annKt(a, t);
   const fade = ((a.type === 'faisceau' || a.freeze || ((a.type === 'bandeau' || a.type === 'soustitre') && V().paused) || (A().on && V().paused)) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25)) * dk, loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
@@ -326,18 +331,18 @@ function annDraw(g, a, t, R, phase, selected) {
       const k = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, K = annK(a), top = R.y, yb = lerp(top, Y, k), w0 = r * .38, wb = lerp(w0, r, k);
       if (Y > top + 2) {
         g.save(); g.globalCompositeOperation = 'screen';
-        const lg = g.createLinearGradient(0, top, 0, Y); lg.addColorStop(0, a.col + '33'); lg.addColorStop(.6, a.col + '6b'); lg.addColorStop(1, a.col + '8c');
+        const lg = g.createLinearGradient(0, top, 0, Y); lg.addColorStop(0, annHex(a.col, 0x33)); lg.addColorStop(.6, annHex(a.col, 0x6b)); lg.addColorStop(1, annHex(a.col, 0x8c));
         g.fillStyle = lg; g.setLineDash([]); g.beginPath(); g.moveTo(X - w0, top); g.lineTo(X + w0, top); g.lineTo(X + wb, yb);
         if (k >= 1) g.ellipse(X, Y, r, r * K, 0, 0, Math.PI); else g.lineTo(X - wb, yb);
         g.closePath(); g.fill(); g.restore();
       }
       if (k > .5) {
         g.save(); g.globalAlpha = al * Math.min(1, (k - .5) * 2);
-        g.globalCompositeOperation = 'screen'; g.fillStyle = a.col + '4d'; g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.fill();
+        g.globalCompositeOperation = 'screen'; g.fillStyle = annHex(a.col, 0x4d); g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.fill();
         g.globalCompositeOperation = 'source-over'; g.lineWidth = Math.max(1.5, 2.2 * u); g.strokeStyle = a.col + 'c0'; g.beginPath(); g.ellipse(X, Y, r, r * K, 0, 0, 7); g.stroke(); g.restore();
       }
     } else {
-      const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, a.col + 'ee'); gr.addColorStop(.6, a.col + '66'); gr.addColorStop(1, a.col + '00');
+      const gr = g.createRadialGradient(X, Y, 4 * u, X, Y, r); gr.addColorStop(0, annHex(a.col, 0xee)); gr.addColorStop(.6, annHex(a.col, 0x66)); gr.addColorStop(1, a.col + '00');
       g.fillStyle = gr; g.beginPath(); g.ellipse(X, Y, r, r * annK(a), 0, 0, 7); g.fill();
     }
   } else if (a.type === 'trainee') {
