@@ -372,7 +372,7 @@ function renderSettings() {
       <div class="list-row"><label for="pm" style="flex:1">Durée d’une période (minutes)</label><input id="pm" class="w-num" type="number" min="1" max="60" value="${st.periodMinutes}" data-set="periodMinutes"></div>
       <div class="list-row"><label for="fps" style="flex:1">Images par seconde de la vidéo</label><input id="fps" class="w-num" type="number" min="10" max="60" value="${st.fps}" data-set="fps"></div>
     </div>
-    ${compteCard()}${histCard()}${saisieCard()}${linkCard()}${rapideCard()}${shortcutsCard()}
+    ${affCard()}${compteCard()}${histCard()}${saisieCard()}${linkCard()}${rapideCard()}${shortcutsCard()}
     ${LISTS.map(L => `<div class="card"><div class="card-h"><h2>${L.title}</h2></div>
       ${L.key === 'phases' ? '<p class="hint">Pastille = couleur de la carte. « Touche » : clique dans la case, puis appuie sur la lettre voulue au clavier (Retour arrière pour la retirer). Utile avec un clavier (Mac) ; au doigt, les cartes suffisent.</p>' : ''}
       ${st[L.key].map((it, i) => `<div class="list-row ${L.key === 'phases' ? 'phase-row' : ''}">
@@ -907,3 +907,20 @@ async function init() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 }
 init();
+
+/* ---- taille de l'affichage : agrandit ou réduit toute l'interface (propre à chaque appareil) ---- */
+const AFF_STEPS = [60, 70, 80, 90, 100, 110, 125, 150];
+function affGet() { let z = 100; try { z = Number(localStorage.getItem('hb-zoom')) || 100; } catch (e) { } return AFF_STEPS.includes(z) ? z : 100; }
+function affApply() { const z = affGet(); document.documentElement.style.zoom = z === 100 ? '' : String(z / 100); document.documentElement.style.setProperty('--z', String(z / 100)); try { window.dispatchEvent(new Event('resize')); } catch (e) { } }
+function affCard() {
+  const z = affGet();
+  return `<div class="card"><div class="card-h"><h2>Taille de l’affichage</h2></div>
+    <p class="hint">Si tu manques de place sur cet écran (ordinateur, iPad), choisis une taille plus petite : tout rentre mieux, la vidéo et les panneaux gagnent de la place. Plus grand : tout est plus gros et plus lisible. Ce choix est propre à chaque appareil. Astuce Mac : Cmd + et Cmd − font la même chose.</p>
+    <div class="ann-row">${AFF_STEPS.map(n => `<button class="btn ${n === z ? 'primary' : ''}" type="button" data-zoom="${n}">${n} %</button>`).join('')}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-zoom]'); if (!b) return;
+  try { localStorage.setItem('hb-zoom', b.dataset.zoom); } catch (er) { }
+  affApply(); b.parentNode.querySelectorAll('[data-zoom]').forEach(x => x.classList.toggle('primary', x === b));
+});
+affApply();

@@ -166,7 +166,7 @@ function annDrawLabel(g, a, s, R, u, fade, selected) {
   if (g.canvas && g.canvas.id === 'annc') annLR[a.id] = { x: cx - wd / 2 - 6, y: cy - hh / 2 - 6, w: wd + 12, h: hh + 12, f: annFrameN };
 }
 function annLabelHit(cx, cy) {
-  const cv = document.getElementById('annc'), r = cv.getBoundingClientRect(), x = cx - r.left, y = cy - r.top, list = annList();
+  const cv = document.getElementById('annc'), q0 = annPos(cv, null, cx, cy), x = q0.x, y = q0.y, list = annList();
   for (let i = list.length - 1; i >= 0; i--) { const a = list[i], b = annLR[a.id]; if (a.label && b && b.f === annFrameN && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return a; }
   return null;
 }
@@ -537,7 +537,9 @@ function annExportPNG() {
   annOrdered().forEach(a => annDraw(g, a, v.currentTime, { x: 0, y: 0, w: c.width, h: c.height }, 0, false));
   c.toBlob(bl => { const u = URL.createObjectURL(bl), el = document.createElement('a'); el.href = u; el.download = slug((S.m.date || '') + '-' + S.m.adversaire + '-' + fmtL(v.currentTime).replace(/:/g, '')) + '.png'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }, 'image/png');
 }
-function annNorm(cv, e) { const r = cv.getBoundingClientRect(), R = annRect(cv); return { x: (e.clientX - r.left - R.x) / R.w, y: (e.clientY - r.top - R.y) / R.h }; }
+/* position du doigt / de la souris en pixels du dessin (tient compte de « Taille de l'affichage », qui agrandit ou réduit toute la page) */
+function annPos(cv, e, cx, cy) { const r = cv.getBoundingClientRect(), kx = r.width ? cv.clientWidth / r.width : 1, ky = r.height ? cv.clientHeight / r.height : 1; return { x: ((cx === undefined ? e.clientX : cx) - r.left) * kx, y: ((cy === undefined ? e.clientY : cy) - r.top) * ky }; }
+function annNorm(cv, e) { const q = annPos(cv, e), R = annRect(cv); return { x: (q.x - R.x) / R.w, y: (q.y - R.y) / R.h }; }
 function annHitPlayer(p, t) {
   const R = annRect(document.getElementById('annc')), asp = R.h / R.w, list = annList();
   for (let i = list.length - 1; i >= 0; i--) { const a = list[i]; if (a.type !== 'joueur' || t < a.t0 || t > a.t1) continue; const s = pjPos(a, t); if (Math.hypot(p.x - s.x, (p.y - s.y) * asp) < .03) return a; }
@@ -692,11 +694,11 @@ function annInit() {
     const sl = st.sel;
     if (sl && annCurved(sl) && t >= sl.t0 && t <= sl.t1) {
       const hp = annCurveHandle(sl, t, annRect(cv)), rc = cv.getBoundingClientRect();
-      if (Math.hypot(e.clientX - rc.left - hp.x, e.clientY - rc.top - hp.y) < 22) { annMove = { snap: JSON.stringify(annList()), a: sl, curve: true }; return; }
+      if (Math.hypot(annPos(cv, e).x - hp.x, annPos(cv, e).y - hp.y) < 22) { annMove = { snap: JSON.stringify(annList()), a: sl, curve: true }; return; }
     }
     if (sl && ANN_SZ_H[sl.type] && t >= sl.t0 && t <= sl.t1) {
       const R0 = annRect(cv), hz = annSizeHandle(sl, annShown(sl, t), R0), rc = cv.getBoundingClientRect();
-      if (hz && Math.hypot(e.clientX - rc.left - hz.x, e.clientY - rc.top - hz.y) < 24) { annMove = { snap: JSON.stringify(annList()), a: sl, size: { cx: hz.cx, cy: hz.cy, d0: Math.max(8, Math.hypot(hz.x - hz.cx, hz.y - hz.cy)), a0: JSON.parse(JSON.stringify(sl.a)), b0: sl.b ? JSON.parse(JSON.stringify(sl.b)) : null, pts0: sl.pts ? JSON.parse(JSON.stringify(sl.pts)) : null } }; return; }
+      if (hz && Math.hypot(annPos(cv, e).x - hz.x, annPos(cv, e).y - hz.y) < 24) { annMove = { snap: JSON.stringify(annList()), a: sl, size: { cx: hz.cx, cy: hz.cy, d0: Math.max(8, Math.hypot(hz.x - hz.cx, hz.y - hz.cy)), a0: JSON.parse(JSON.stringify(sl.a)), b0: sl.b ? JSON.parse(JSON.stringify(sl.b)) : null, pts0: sl.pts ? JSON.parse(JSON.stringify(sl.pts)) : null } }; return; }
     }
     const lh = annLabelHit(e.clientX, e.clientY);
     if (lh && (lh.type === 'bandeau' || lh.type === 'soustitre')) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, p0: p, o: JSON.parse(JSON.stringify(lh.a)), toEnd: false }; renderAnnTools(); return; }
@@ -705,12 +707,12 @@ function annInit() {
     if (h && h.type === 'joueur') { annPlayerGrab(st, h, p, t); renderAnnTools(); return; }
     if (h && h.type === 'espace') { st.sel = h; renderAnnTools(); return; }
     if (h) { st.sel = h; const geo = annGeo(h, t); annMove = { snap: JSON.stringify(annList()), a: h, p0: p, o: JSON.parse(JSON.stringify(h.b && t > (h.t0 + h.t1) / 2 ? h.b : h.a)), toEnd: !!(h.b && t > (h.t0 + h.t1) / 2) }; renderAnnTools(); return; }
-    st.sel = null; const r = cv.getBoundingClientRect();
+    st.sel = null; const r = annPos(cv, e);
     if (st.tool === 'bandeau' || st.tool === 'soustitre') { annAddBandeau(p, t); return; }
     if (st.tool === 'zone') { st.zpts = [{ x: p.x, y: p.y }]; renderAnnTools(); return; }
     if (st.tool === 'focus') { annAddFocus(t); return; }
     if (st.tool === 'joueur' || st.tool === 'espace') { renderAnnTools(); return; }
-    annDrag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, p0: p }; renderAnnTools();
+    annDrag = { x0: r.x, y0: r.y, x: r.x, y: r.y, p0: p }; renderAnnTools();
   });
   cv.addEventListener('pointermove', e => {
     if (typeof svTap !== 'undefined' && svTap) { svLostMove(annNorm(cv, e)); return; }
@@ -720,7 +722,7 @@ function annInit() {
       return;
     }
     if (annMove && annMove.size) {
-      const m = annMove, z = m.size, rc = cv.getBoundingClientRect(), f = Math.max(.15, Math.min(8, Math.hypot(e.clientX - rc.left - z.cx, e.clientY - rc.top - z.cy) / z.d0)), a = m.a;
+      const m = annMove, z = m.size, rc = cv.getBoundingClientRect(), f = Math.max(.15, Math.min(8, Math.hypot(annPos(cv, e).x - z.cx, annPos(cv, e).y - z.cy) / z.d0)), a = m.a;
       if (ANN_RT[a.type]) { const lo = ANN_RMIN[a.type] || .015; a.a.r = Math.max(lo, Math.min(.5, z.a0.r * f)); if (a.b && z.b0 && z.b0.r !== undefined) a.b.r = Math.max(lo, Math.min(.5, z.b0.r * f)); }
       else if (a.type === 'zone' && z.pts0) a.pts = z.pts0.map(q => [q[0] * f, q[1] * f]);
       return;
@@ -728,7 +730,7 @@ function annInit() {
     if (annMove && annMove.label) { const p = annNorm(cv, e), m = annMove; m.a.lo = { x: m.o.x + p.x - m.p0.x, y: m.o.y + p.y - m.p0.y }; return; }
     if (annMove && annMove.kf) { const p = annNorm(cv, e), m = annMove; m.kf.x = m.o.x + p.x - m.p0.x; m.kf.y = m.o.y + p.y - m.p0.y; return; }
     if (annMove) { const p = annNorm(cv, e), m = annMove, tgt = m.toEnd ? m.a.b : m.a.a, dx = p.x - m.p0.x, dy = p.y - m.p0.y; tgt.x = m.o.x + dx; tgt.y = m.o.y + dy; if (tgt.x2 !== undefined) { tgt.x2 = m.o.x2 + dx; tgt.y2 = m.o.y2 + dy; } return; }
-    if (annDrag) { const r = cv.getBoundingClientRect(); annDrag.x = e.clientX - r.left; annDrag.y = e.clientY - r.top; }
+    if (annDrag) { const r = annPos(cv, e); annDrag.x = r.x; annDrag.y = r.y; }
   });
   const up = e => {
     if (typeof svTap !== 'undefined' && svTap) { svLostUp(); return; }
