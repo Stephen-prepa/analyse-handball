@@ -517,3 +517,4 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 @media (max-width:720px){#anntools .ann-r{grid-template-columns:1fr;gap:3px}#anntools .ann-lb{padding-top:0}#anntools .ann-lb small{display:inline;margin:0 0 0 6px}}
 #anntools .ann-col[style*="14181F"]{border-color:#6b7c8e}
 #dlg input[type=url]{font-size:16px}
+.ann-sv{align-self:center;font-weight:700;color:#fff;margin-left:6px;font-size:14px}

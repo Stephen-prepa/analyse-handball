@@ -2,13 +2,14 @@
 /* Annotations sur la vidéo : cercle, spot, flèche, trait ; animées ; avec durée et mouvement */
 const ANN_COLS = ['#FF4D4D', '#FFD83D', '#3DDC97', '#5BC0EB', '#FFFFFF', '#14181F'];
 const ANN_NOIR = '#14181F', ANN_CYAN = '#5BC0EB', ANN_FLOOR = { circle: 1, spot: 1, faisceau: 1, trainee: 1, pilier: 1, ribbon: 1 }; /* dessins posés « au sol » : ils ont un aplatissement (perspective) */
-const ANN_K0 = { circle: 1, spot: .62, faisceau: .6, trainee: .6, pilier: .6, ribbon: .6 }, ANN_PERSP = [[1, 'Rond'], [.85, 'Haute'], [.6, 'Moyenne'], [.42, 'Basse']];
+const ANN_K0 = { circle: 1, spot: .62, faisceau: .42, trainee: .6, pilier: .6, ribbon: .6 }, ANN_PERSP = [[1, 'Rond'], [.85, 'Haute'], [.6, 'Moyenne'], [.42, 'Basse'], [.3, 'Très basse'], [.2, 'Rasante']], ANN_PD = { faisceau: .42 }; /* ANN_PD : aplatissement proposé d'office pour un outil (le projecteur est vu de côté) */
 const ANN_FONT = '-apple-system,"Helvetica Neue","Segoe UI",Roboto,Arial,sans-serif';
 const annK = a => a.k !== undefined ? a.k : ANN_K0[a.type] || 1;
 const ANN_NAMES = { circle: 'Cercle', spot: 'Spot', faisceau: 'Projecteur', pilier: 'Pilier', repere: 'Repère ▼', zone: 'Zone', arrow: 'Flèche', ribbon: 'Flèche sol', line: 'Trait', trainee: 'Traînées', soustitre: 'Sous-titre', bandeau: 'Bandeau', focus: 'Fond N&B', joueur: 'Joueur', espace: 'Espace' };
 const ANN_DL = [[0, 'Tout de suite'], [.5, '0,5 s'], [1, '1 s'], [1.5, '1,5 s'], [2, '2 s']];
 const ANN_TOOLCOL = { pilier: '#FFD83D', repere: '#FF4D4D', zone: '#FF4D4D', ribbon: '#FF4D4D' }; /* couleur proposée par outil tant qu'on n'a pas choisi la sienne */
 const ANN_RT = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1 }, ANN_RMIN = { faisceau: .05, pilier: .035, repere: .02 }; /* outils qu'on dessine d'un point + un rayon */
+const ANN_SZ_H = { circle: 1, spot: 1, faisceau: 1, pilier: 1, repere: 1, zone: 1 };
 const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessins dont l'intérieur garde sa couleur sur le fond noir et blanc (sauf si a.kc === 0) */
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
@@ -134,7 +135,7 @@ function annRR(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x 
 function annDrawBandeau(g, a, s, R, u, fade, selected, t) {
   const X = R.x + s.x * R.w, sub = a.sub || '', title = a.label || '', rise = (1 - Math.min(1, (t - a.t0) / .25)) * 10 * u;
   g.save(); g.setLineDash([]); g.globalAlpha = fade; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  let f1 = 23 * u, f2 = 19 * u;
+  let f1 = 23 * u * (a.sz || 1), f2 = 19 * u * (a.sz || 1);
   g.font = 'bold ' + f1 + 'px ' + ANN_FONT; const w1 = g.measureText(title).width; g.font = 'bold ' + f2 + 'px ' + ANN_FONT; const w2 = sub ? g.measureText(sub).width : 0;
   const k = Math.min(1, (R.w * .92 - 44 * u) / (Math.max(w1, w2) || 1)); f1 *= k; f2 *= k; /* texte trop long : on réduit pour tenir dans l'image */
   const w = Math.max(w1, w2) * k + 40 * u * k, h = (sub ? f1 + f2 + 26 * u * k : f1 + 22 * u * k), x = X - w / 2, y = R.y + s.y * R.h - h / 2 + rise, r = Math.min(12 * u, h / 2);
@@ -219,9 +220,9 @@ function annDrawRibbon(g, a, s, R, al, loc) {
   const px = n => R.x + n * R.w, py = n => R.y + n * R.h, X = px(s.x), Y = py(s.y), X2 = px(s.x2), Y2 = py(s.y2), CX = (X + X2) / 2 + (a.cv ? a.cv.x * R.w : 0), CY = (Y + Y2) / 2 + (a.cv ? a.cv.y * R.h : 0), kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, K = annK(a);
   const bz = t => { const m = 1 - t; return [m * m * X + 2 * m * t * CX + t * t * X2, m * m * Y + 2 * m * t * CY + t * t * Y2]; };
   const Lc = Math.hypot(CX - X, CY - Y) + Math.hypot(X2 - CX, Y2 - CY); if (Lc < 4) return;
-  const W = R.w, hf = Math.max(.14, Math.min(.42, .07 * W / Lc)), te = Math.max(.02, kk), N = 36;
+  const SZ = a.sz || 1, W = R.w, hf = Math.max(.14, Math.min(.42, .07 * W * SZ / Lc)), te = Math.max(.02, kk), N = 36;
   const hS = Math.max(0, te - hf), nrm = t => { const [x, y] = bz(Math.min(1, t + .01)), [x0, y0] = bz(Math.max(0, t - .01)), dx = x - x0, dy = y - y0, l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; };
-  const w0 = W * .0045, w1 = W * .0175, wh = W * .036, Lt = [], Rt = [];
+  const w0 = W * .0045 * SZ, w1 = W * .0175 * SZ, wh = W * .036 * SZ, Lt = [], Rt = [];
   for (let i = 0; i <= N; i++) { const t = hS * i / N, [x, y] = bz(t), [nx, ny] = nrm(t), w = w0 + (w1 - w0) * (i / N); Lt.push([x + nx * w, y + ny * w * K]); Rt.push([x - nx * w, y - ny * w * K]); }
   const [hx, hy] = bz(hS), [tx, ty] = bz(te), [nx, ny] = nrm(hS);
   g.save(); g.setLineDash([]); g.globalAlpha = al; g.fillStyle = a.col; g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 4;
@@ -257,7 +258,7 @@ function annSubLines(g, txt, maxW) {
   if (cur) out.push(cur); return out;
 }
 function annDrawSub(g, a, s, R, fade, selected, t) {
-  const f = Math.max(13, R.w * .032), X = R.x + s.x * R.w, rise = (1 - Math.min(1, (t - a.t0) / .25)) * f * .5;
+  const f = Math.max(13, R.w * .032) * (a.sz || 1), X = R.x + s.x * R.w, rise = (1 - Math.min(1, (t - a.t0) / .25)) * f * .5;
   g.save(); g.setLineDash([]); g.globalAlpha = fade; g.font = 'bold ' + f + 'px ' + ANN_FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
   const L = annSubLines(g, a.label, R.w * .88 - f), bh = f * 1.55, gap = f * .1, H = L.length * bh + (L.length - 1) * gap, y0 = R.y + s.y * R.h - H / 2 + rise; let bx0 = 1e9, bx1 = -1e9;
   L.forEach((ln, i) => {
@@ -276,6 +277,26 @@ function annBox(a, s, R) {
   if (a.type === 'zone' && a.pts) { const P = annZonePts(a, s, R), xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs), y0 = Math.min(...ys); return [x0 - 6, y0 - 6, Math.max(...xs) - x0 + 12, Math.max(...ys) - y0 + 12]; }
   return null;
 }
+/* taille : poignée au bord du dessin sélectionné (outils ronds, repère, pilier, zone) et réglage − / + */
+function annSizeHandle(a, s, R) {
+  const X = R.x + s.x * R.w, Y = R.y + s.y * R.h;
+  if (a.type === 'circle' || a.type === 'spot' || a.type === 'faisceau') return { x: X + s.r * R.w, y: Y, cx: X, cy: Y };
+  if (a.type === 'pilier') { const P = annPilierGeo(a, s, R); return { x: P.X + P.r, y: P.Y, cx: P.X, cy: P.Y }; }
+  if (a.type === 'repere') { const w = s.r * R.w; return { x: X + w, y: Y - 1.6 * w, cx: X, cy: Y }; }
+  if (a.type === 'zone' && a.pts && a.pts.length > 2) { const P = annZonePts(a, s, R); let m = P[0]; P.forEach(q => { if (q[0] > m[0]) m = q; }); return { x: m[0], y: m[1], cx: X, cy: Y }; }
+  return null;
+}
+function annResize(a, f) {
+  if (ANN_RT[a.type]) [a.a, a.b].forEach(o => { if (o && o.r !== undefined) o.r = Math.max(ANN_RMIN[a.type] || .015, Math.min(.5, o.r * f)); });
+  else if (a.type === 'zone' && a.pts) a.pts = a.pts.map(q => [q[0] * f, q[1] * f]);
+  else a.sz = Math.max(.4, Math.min(3.5, (a.sz || 1) * f));
+  if (a.sz && Math.abs(a.sz - 1) < .02) delete a.sz;
+}
+function annSizeRow(st, sel) {
+  const t = sel ? sel.type : st.tool; if (t === 'joueur' || t === 'espace' || t === 'focus') return '';
+  const v = sel ? (ANN_RT[t] || t === 'zone' ? '' : Math.round((sel.sz || 1) * 100) + ' %') : Math.round((st.sz || 1) * 100) + ' %';
+  return annRowG('Taille', sel ? 'ce dessin' + (ANN_RT[t] || t === 'zone' ? ' · ou tire la poignée blanche' : '') : 'prochains dessins', `<button class="btn small" type="button" data-ann="sz:.8" aria-label="Plus petit">−</button><button class="btn small" type="button" data-ann="sz:1.25" aria-label="Plus grand">+</button>${v ? `<span class="ann-sv">${v}</span>` : ''}`);
+}
 function annDraw(g, a, t, R, phase, selected) {
   if (!annOn(a, t)) return;
   const dk = annDelay(a, t); if (dk <= 0) return;
@@ -285,10 +306,10 @@ function annDraw(g, a, t, R, phase, selected) {
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
   if (a.type === 'espace') { annDrawSpace(g, a, t, R, al, selected, loc); return; }
   if (a.type === 'focus') { annDrawFocus(g, a, t, R, al); return; }
-  const s = annShown(a, t), px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280;
+  const s = annShown(a, t), px = n => R.x + n * R.w, py = n => R.y + n * R.h, u = R.w / 1280, sz = a.sz || 1;
   if (a.type === 'bandeau') { annDrawBandeau(g, a, s, R, u, al, selected, t); return; }
   if (a.type === 'soustitre') { annDrawSub(g, a, s, R, al, selected, t); return; }
-  g.save(); g.globalAlpha = al; g.strokeStyle = a.col; g.fillStyle = a.col; g.lineWidth = Math.max(2, 6 * u); g.lineCap = 'round';
+  g.save(); g.globalAlpha = al; g.strokeStyle = a.col; g.fillStyle = a.col; g.lineWidth = Math.max(2, 6 * u) * sz; g.lineCap = 'round';
   if (a.anim === 'tourne') { g.setLineDash([18 * u, 14 * u]); g.lineDashOffset = -loc * 70 * u; }
   const X = px(s.x), Y = py(s.y);
   if (a.type === 'pilier') annDrawPilier(g, a, s, R, al, loc);
@@ -323,7 +344,7 @@ function annDraw(g, a, t, R, phase, selected) {
     /* traînées : traits effilés parallèles (fins à la queue, épais côté joueur), à plat sur le sol ; a.a = de la queue (x,y) vers la tête (x2,y2) */
     const kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1, X2 = lerp(X, px(s.x2), kk), Y2 = lerp(Y, py(s.y2), kk), dx = X2 - X, dy = Y2 - Y, L = Math.hypot(dx, dy);
     if (L > 3) {
-      const ux = dx / L, uy = dy / L, nx = -uy, ny = ux, n = 5, gap = 11 * u * (annK(a) / .6), wmax = 5.5 * u;
+      const ux = dx / L, uy = dy / L, nx = -uy, ny = ux, n = 5, gap = 11 * u * (annK(a) / .6) * sz, wmax = 5.5 * u * sz;
       g.setLineDash([]); g.globalAlpha = al * .93; g.fillStyle = a.col;
       for (let i = 0; i < n; i++) {
         const c = i - (n - 1) / 2, ac = Math.abs(c) / ((n - 1) / 2), len = L * (1 - .3 * ac), sx = X2 - ux * len, sy = Y2 - uy * len, off = c * gap, ax = sx + nx * off * .85, ay = sy + ny * off * .85, bx = X2 + nx * off, by = Y2 + ny * off, w = wmax * (1 - .3 * ac) / 2;
@@ -335,10 +356,11 @@ function annDraw(g, a, t, R, phase, selected) {
     const X2 = px(s.x2), Y2 = py(s.y2), CX = (X + X2) / 2 + (a.cv ? a.cv.x * R.w : 0), CY = (Y + Y2) / 2 + (a.cv ? a.cv.y * R.h : 0), kk = a.anim === 'trace' ? Math.min(1, loc / .9) : 1;
     const q0x = lerp(X, CX, kk), q0y = lerp(Y, CY, kk), q1x = lerp(CX, X2, kk), q1y = lerp(CY, Y2, kk), x2 = lerp(q0x, q1x, kk), y2 = lerp(q0y, q1y, kk);
     g.beginPath(); g.moveTo(X, Y); g.quadraticCurveTo(q0x, q0y, x2, y2); g.stroke(); g.setLineDash([]);
-    if (a.type === 'arrow') { const an = Math.hypot(x2 - q0x, y2 - q0y) > .5 ? Math.atan2(y2 - q0y, x2 - q0x) : Math.atan2(Y2 - Y, X2 - X), h = 26 * u; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - h * Math.cos(an - .45), y2 - h * Math.sin(an - .45)); g.lineTo(x2 - h * Math.cos(an + .45), y2 - h * Math.sin(an + .45)); g.closePath(); g.fill(); }
+    if (a.type === 'arrow') { const an = Math.hypot(x2 - q0x, y2 - q0y) > .5 ? Math.atan2(y2 - q0y, x2 - q0x) : Math.atan2(Y2 - Y, X2 - X), h = 26 * u * sz; g.beginPath(); g.moveTo(x2, y2); g.lineTo(x2 - h * Math.cos(an - .45), y2 - h * Math.sin(an - .45)); g.lineTo(x2 - h * Math.cos(an + .45), y2 - h * Math.sin(an + .45)); g.closePath(); g.fill(); }
   }
   if (a.label) annDrawLabel(g, a, s, R, u, fade, selected);
   if (selected && annCurved(a) && A().on) { const hp = annCurveHandle(a, t, R); g.save(); g.globalAlpha = 1; g.setLineDash([]); g.fillStyle = '#fff'; g.strokeStyle = '#000c'; g.lineWidth = 3; g.beginPath(); g.arc(hp.x, hp.y, 9, 0, 7); g.fill(); g.stroke(); g.restore(); }
+  if (selected && A().on) { const hz = annSizeHandle(a, s, R); if (hz) { g.save(); g.globalAlpha = 1; g.setLineDash([]); g.fillStyle = '#fff'; g.strokeStyle = ANN_CYAN; g.lineWidth = 3.5; g.beginPath(); g.arc(hz.x, hz.y, 10, 0, 7); g.fill(); g.stroke(); g.restore(); } }
   const bxx = selected && annBox(a, s, R);
   if (bxx) { g.setLineDash([6, 6]); g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(bxx[0], bxx[1], bxx[2], bxx[3]); }
   else if (selected) { g.setLineDash([6, 6]); g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 2; const rr = (s.r !== undefined ? s.r * R.w : Math.max(24, Math.hypot(px(s.x2) - X, py(s.y2) - Y) / 2)); const cx = s.r !== undefined ? X : (X + px(s.x2)) / 2, cy = s.r !== undefined ? Y : (Y + py(s.y2)) / 2; g.strokeRect(cx - rr - 8, cy - rr - 8, rr * 2 + 16, rr * 2 + 16); }
@@ -402,6 +424,7 @@ function renderAnnTools() {
       ${annRowG('Couleur', '', cols)}
       ${annRowG('Animation', '', Object.keys(ANN_ANIM).map(k => b('anim', k, ANN_ANIM[k], st.anim === k)).join(''))}
       ${annPerspRow(st, sel)}
+      ${annSizeRow(st, sel)}
       ${annKcRow(st, sel)}
     </div></div>
     <div class="ann-grp"><div class="ann-gh"><i>2</i>Le temps</div><div class="ann-gb">
@@ -549,7 +572,7 @@ document.addEventListener('click', e => {
   const st = A();
   if (t.id === 'annbtn') { annSet(!st.on); return; }
   const [k, v] = t.dataset.ann.split(':'); const val = t.dataset.ann.slice(k.length + 1);
-  if (k === 'tool') { st.tool = val; st.sel = null; st.pair = null; if (val !== 'joueur') st.follow = null; st.zpts = null; if (val === 'trainee') st.col = ANN_NOIR; else if (val === 'bandeau') st.col = ANN_CYAN; else if (st.col === ANN_NOIR) st.col = ANN_COLS[0]; if (st.colAuto && ANN_TOOLCOL[val]) st.col = ANN_TOOLCOL[val]; } else if (k === 'col') { st.col = val; st.colAuto = false; if (st.sel) { annPush(); st.sel.col = val; annSave(); } }
+  if (k === 'tool') { st.tool = val; st.sel = null; st.pair = null; if (val !== 'joueur') st.follow = null; st.zpts = null; if (val === 'trainee') st.col = ANN_NOIR; else if (val === 'bandeau') st.col = ANN_CYAN; else if (st.col === ANN_NOIR) st.col = ANN_COLS[0]; if (st.colAuto && ANN_TOOLCOL[val]) st.col = ANN_TOOLCOL[val]; if (st.perspAuto !== false) st.persp = ANN_PD[val] || .6; } else if (k === 'col') { st.col = val; st.colAuto = false; if (st.sel) { annPush(); st.sel.col = val; annSave(); } }
   else if (k === 'anim') { st.anim = val; if (st.sel) { annPush(); st.sel.anim = val; annSave(); } }
   else if (k === 'dur') { st.dur = Number(val); if (st.sel) { annPush(); st.sel.t1 = st.sel.type === 'joueur' ? st.sel.kf[st.sel.kf.length - 1].t + st.dur : st.sel.t0 + st.dur; annSave(); } }
   else if (k === 'step') { const v = V(); v.pause(); v.currentTime = Math.max(0, Math.min(v.duration || 1e9, v.currentTime + Number(val))); setTimeout(renderAnnTools, 60); return; }
@@ -575,10 +598,11 @@ document.addEventListener('click', e => {
   }
   else if (k === 'dl') { st.dl = Number(val); if (st.sel && st.sel.type !== 'joueur' && st.sel.type !== 'espace') { annPush(); if (st.dl) st.sel.dl = st.dl; else delete st.sel.dl; annSave(); } }
   else if (k === 'kc') { st.kc = val === '1'; if (st.sel && ANN_KC[st.sel.type]) { annPush(); if (st.kc) delete st.sel.kc; else st.sel.kc = 0; annSave(); } }
+  else if (k === 'sz') { const f = Number(val); if (st.sel && st.sel.type !== 'joueur' && st.sel.type !== 'espace' && st.sel.type !== 'focus') { annPush(); annResize(st.sel, f); annSave(); } else st.sz = Math.max(.4, Math.min(3.5, (st.sz || 1) * f)); }
   else if (k === 'zclose') annZoneClose(st, V().currentTime);
   else if (k === 'zundo') { if (st.zpts) st.zpts.pop(); }
   else if (k === 'zcancel') st.zpts = null;
-  else if (k === 'persp') { st.persp = Number(val); if (st.sel && ANN_FLOOR[st.sel.type]) { annPush(); st.sel.k = st.persp; annSave(); } }
+  else if (k === 'persp') { st.persp = Number(val); st.perspAuto = false; if (st.sel && ANN_FLOOR[st.sel.type]) { annPush(); st.sel.k = st.persp; annSave(); } }
   else if (k === 'label' && st.sel && st.sel.type === 'bandeau') { const ti = prompt('Titre du bandeau :', st.sel.label || ''); if (ti !== null && ti.trim()) { const su = prompt('Sous-titre (vide = aucun) :', st.sel.sub || ''); annPush(); st.sel.label = ti.trim(); if (su !== null) st.sel.sub = su.trim(); annSave(); } }
   else if (k === 'label' && st.sel) { const s = prompt('Texte affiché avec le dessin (vide = aucun) :', st.sel.label || ''); if (s !== null) { annPush(); st.sel.label = s.trim(); annSave(); } }
   renderAnnTools();
@@ -626,7 +650,7 @@ function annAddBandeau(p, t) {
   const ti = prompt(sub ? 'Texte du sous-titre (il se coupe tout seul en lignes) :' : 'Titre du bandeau (ex. La 3:3 sort sur le porteur) :', ''); if (ti === null || !ti.trim()) return;
   const su = sub ? '' : prompt('Sous-titre (facultatif, en couleur) :', '');
   annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: sub ? 'soustitre' : 'bandeau', col: st.col, anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), label: ti.trim(), a: { x: p.x, y: p.y }, freeze: 0 };
-  if (!sub) a.sub = (su || '').trim(); if (st.dl) a.dl = st.dl;
+  if (!sub) a.sub = (su || '').trim(); if (st.dl) a.dl = st.dl; if (st.sz && st.sz !== 1) a.sz = st.sz;
   S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast((sub ? 'Sous-titre posé' : 'Bandeau posé') + '. Glisse-le pour le déplacer ; « Texte » pour le modifier.', 3500);
 }
 /* zone : on pose 3 à 6 coins au sol ; le 1er (bleu) ou « Fermer » termine */
@@ -660,6 +684,10 @@ function annInit() {
       const hp = annCurveHandle(sl, t, annRect(cv)), rc = cv.getBoundingClientRect();
       if (Math.hypot(e.clientX - rc.left - hp.x, e.clientY - rc.top - hp.y) < 22) { annMove = { snap: JSON.stringify(annList()), a: sl, curve: true }; return; }
     }
+    if (sl && ANN_SZ_H[sl.type] && t >= sl.t0 && t <= sl.t1) {
+      const R0 = annRect(cv), hz = annSizeHandle(sl, annShown(sl, t), R0), rc = cv.getBoundingClientRect();
+      if (hz && Math.hypot(e.clientX - rc.left - hz.x, e.clientY - rc.top - hz.y) < 24) { annMove = { snap: JSON.stringify(annList()), a: sl, size: { cx: hz.cx, cy: hz.cy, d0: Math.max(8, Math.hypot(hz.x - hz.cx, hz.y - hz.cy)), a0: JSON.parse(JSON.stringify(sl.a)), b0: sl.b ? JSON.parse(JSON.stringify(sl.b)) : null, pts0: sl.pts ? JSON.parse(JSON.stringify(sl.pts)) : null } }; return; }
+    }
     const lh = annLabelHit(e.clientX, e.clientY);
     if (lh && (lh.type === 'bandeau' || lh.type === 'soustitre')) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, p0: p, o: JSON.parse(JSON.stringify(lh.a)), toEnd: false }; renderAnnTools(); return; }
     if (lh) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, label: true, p0: p, o: Object.assign({ x: 0, y: 0 }, lh.lo) }; renderAnnTools(); return; }
@@ -680,6 +708,12 @@ function annInit() {
       if (Math.hypot(cvx, cvy) < .014) delete m.a.cv; else m.a.cv = { x: cvx, y: cvy };
       return;
     }
+    if (annMove && annMove.size) {
+      const m = annMove, z = m.size, rc = cv.getBoundingClientRect(), f = Math.max(.15, Math.min(8, Math.hypot(e.clientX - rc.left - z.cx, e.clientY - rc.top - z.cy) / z.d0)), a = m.a;
+      if (ANN_RT[a.type]) { const lo = ANN_RMIN[a.type] || .015; a.a.r = Math.max(lo, Math.min(.5, z.a0.r * f)); if (a.b && z.b0 && z.b0.r !== undefined) a.b.r = Math.max(lo, Math.min(.5, z.b0.r * f)); }
+      else if (a.type === 'zone' && z.pts0) a.pts = z.pts0.map(q => [q[0] * f, q[1] * f]);
+      return;
+    }
     if (annMove && annMove.label) { const p = annNorm(cv, e), m = annMove; m.a.lo = { x: m.o.x + p.x - m.p0.x, y: m.o.y + p.y - m.p0.y }; return; }
     if (annMove && annMove.kf) { const p = annNorm(cv, e), m = annMove; m.kf.x = m.o.x + p.x - m.p0.x; m.kf.y = m.o.y + p.y - m.p0.y; return; }
     if (annMove) { const p = annNorm(cv, e), m = annMove, tgt = m.toEnd ? m.a.b : m.a.a, dx = p.x - m.p0.x, dy = p.y - m.p0.y; tgt.x = m.o.x + dx; tgt.y = m.o.y + dy; if (tgt.x2 !== undefined) { tgt.x2 = m.o.x2 + dx; tgt.y2 = m.o.y2 + dy; } return; }
@@ -693,6 +727,7 @@ function annInit() {
     if (ANN_RT[st.tool]) a.a = { x: d.p0.x, y: d.p0.y, r: Math.max(ANN_RMIN[st.tool] || .03, Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w)) };
     else { if (len < .02) { renderAnnTools(); return; } a.a = { x: d.p0.x, y: d.p0.y, x2: p.x, y2: p.y }; }
     if (ANN_FLOOR[a.type]) a.k = st.persp;
+    if (!ANN_RT[a.type] && st.sz && st.sz !== 1) a.sz = st.sz;
     if (st.dl) a.dl = st.dl; if (!st.kc && ANN_KC[a.type]) a.kc = 0;
     const nf = annNearAnchor({ x: a.a.x, y: a.a.y }, t); if (nf) { a.follow = nf.id; a.fo = Object.assign({}, annAnchor(nf, t)); }
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
