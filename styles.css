@@ -518,3 +518,4 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 #anntools .ann-col[style*="14181F"]{border-color:#6b7c8e}
 #dlg input[type=url]{font-size:16px}
 .ann-sv{align-self:center;font-weight:700;color:#fff;margin-left:6px;font-size:14px}
+#mutebtn.on{background:#4a1a1a;border-color:#ff6b6b;color:#fff}

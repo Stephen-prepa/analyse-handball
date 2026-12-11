@@ -19,6 +19,10 @@ const S = {
 };
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 const V = () => $('#video');
+/* bouton Son / Muet : le choix est gardé sur l'appareil et réappliqué à chaque vidéo chargée */
+function muteLabel() { const b = document.getElementById('mutebtn'), v = V(); if (b && v) { b.textContent = v.muted ? '🔇 Muet' : '🔊 Son'; b.setAttribute('aria-label', v.muted ? 'Remettre le son' : 'Couper le son'); b.classList.toggle('on', !!v.muted); } }
+function muteApply() { let m = false; try { m = localStorage.getItem('hb-muet') === '1'; } catch (e) { } const v = V(); if (v) { v.muted = m; muteLabel(); } }
+document.addEventListener('loadedmetadata', muteApply, true); document.addEventListener('DOMContentLoaded', muteApply);
 const playV = () => { const r = V().play(); if (r && r.catch) r.catch(() => { }); };
 
 const ord = n => n === 1 ? '1re' : n + 'e';
@@ -698,6 +702,7 @@ document.addEventListener('click', e => {
     case 'seek': if (needVideo()) v.currentTime = Math.min(Math.max(v.currentTime + Number(d.d), 0), v.duration || 1e9); break;
     case 'frame': if (needVideo()) { v.pause(); v.currentTime = Math.max(0, v.currentTime + Number(d.d) / S.settings.fps); } break;
     case 'speed': S.speedIdx = (S.speedIdx + 1) % SPEEDS.length; v.playbackRate = SPEEDS[S.speedIdx]; $('#speedbtn').textContent = SPEEDS[S.speedIdx].toString().replace('.', ',') + '×'; break;
+    case 'mute': v.muted = !v.muted; try { localStorage.setItem('hb-muet', v.muted ? '1' : '0'); } catch (e) { } muteLabel(); break;
     case 'goto': if (S.videoReady) { v.currentTime = Number(d.t); } else toast('Choisis d’abord la vidéo du match.'); break;
 
     case 'version': checkVersion().then(ok => toast('Version ' + APP_VERSION + (ok === false ? ' · mise à jour en cours : ferme et rouvre l’app' : ok ? ' · à jour' : ''), 4000)); break;
