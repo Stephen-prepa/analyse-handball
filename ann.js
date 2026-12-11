@@ -682,6 +682,7 @@ function annInit() {
   cv.addEventListener('pointerdown', e => {
     const st = A(); if (!st.on || S.tracking) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = annNorm(cv, e), v = V(), t = v.currentTime;
+    if (typeof svLostDown === 'function' && svLostDown(p)) return;
     if (st.tool === 'joueur' || st.tool === 'espace') { if (annPlayerTap(st, p, t)) { renderAnnTools(); return; } }
     if (st.tool === 'zone' && st.zpts && st.zpts.length) { annZoneTap(st, p, t, annRect(cv)); renderAnnTools(); return; }
     const sl = st.sel;
@@ -708,6 +709,7 @@ function annInit() {
     annDrag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, p0: p }; renderAnnTools();
   });
   cv.addEventListener('pointermove', e => {
+    if (typeof svTap !== 'undefined' && svTap) { svLostMove(annNorm(cv, e)); return; }
     if (annMove && annMove.curve) {
       const p = annNorm(cv, e), m = annMove, s = annShown(m.a, V().currentTime), cvx = 2 * (p.x - (s.x + s.x2) / 2), cvy = 2 * (p.y - (s.y + s.y2) / 2);
       if (Math.hypot(cvx, cvy) < .014) delete m.a.cv; else m.a.cv = { x: cvx, y: cvy };
@@ -725,6 +727,7 @@ function annInit() {
     if (annDrag) { const r = cv.getBoundingClientRect(); annDrag.x = e.clientX - r.left; annDrag.y = e.clientY - r.top; }
   });
   const up = e => {
+    if (typeof svTap !== 'undefined' && svTap) { svLostUp(); return; }
     if (annMove) { const m = annMove; annMove = null; if (JSON.stringify(annList()) !== m.snap) { A().undo.push(m.snap); if (A().undo.length > 30) A().undo.shift(); annSave(); } renderAnnTools(); return; }
     if (!annDrag) return; const d = annDrag; annDrag = null; const st = A(), p = annNorm(cv, e), R = annRect(cv), t = V().currentTime;
     const len = Math.hypot(p.x - d.p0.x, (p.y - d.p0.y) * R.h / R.w);
@@ -738,7 +741,7 @@ function annInit() {
     annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
     if (nf) toast('🔗 Ce dessin suit ' + annName(nf) + '. Ligne « Suit » pour changer ou arrêter.', 4000);
   };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { annMove = null; annDrag = null; });
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { annMove = null; annDrag = null; if (typeof svTap !== 'undefined') svTap = null; });
   const box = document.getElementById('anntools');
   box.addEventListener('pointerdown', e => {
     if (e.target.closest('.fr-x')) return;

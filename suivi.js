@@ -12,11 +12,11 @@ const SV_TNOTE = {
 };
 const SV_ZONE = { S: 'Petite', M: 'Moyenne', L: 'Grande' };
 const SV_WHY = {
-  low: 'Confiance trop basse : le joueur est masqué, flou ou sorti du cadre.',
-  amb: 'Deux joueurs se ressemblent : l’app préfère s’arrêter plutôt que de choisir au hasard.',
-  edge: 'L’ancre est arrivée au bord de l’image.',
+  low: 'Il est masqué, flou ou sorti du cadre.',
+  amb: 'Deux joueurs se ressemblent trop : mieux vaut s’arrêter que de se tromper.',
+  edge: 'Il est arrivé au bord de l’image.',
   id: 'Ce n’est plus le même joueur qu’au départ.',
-  cross: 'Après le croisement, l’app ne sait pas lequel est lequel (maillots trop proches, trajectoires qui se mélangent) : elle préfère s’arrêter plutôt que d’échanger les deux.'
+  cross: 'Après le croisement, impossible de savoir qui est qui.'
 };
 const SV = { run: null, sess: null, raw: {}, ui: 0 };
 const svdec = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
@@ -30,7 +30,7 @@ const svSt = () => {
   return a.sv;
 };
 /* réglages enregistrés avec les autres réglages de l'app */
-const svCfg = () => Object.assign({ tol: 3, zone: 'M', dur: 7, cross: true }, (S.settings && S.settings.suivi) || {});
+const svCfg = () => Object.assign({ tol: 3, zone: 'M', dur: 7, cross: true, tool: 'faisceau' }, (S.settings && S.settings.suivi) || {});
 function svSetCfg(k, v) { S.settings.suivi = Object.assign(svCfg(), { [k]: v }); try { saveSettings(); } catch (e) { } }
 /* ancres visibles à l'instant t */
 const svAncs = t => annList().filter(a => a.type === 'joueur' && t >= a.t0 - .06 && t <= a.t1 + .06);
@@ -114,6 +114,13 @@ function svStart(resume) {
     a.trk = a.trk || { r: [], fx: [] }; a.trk.cx = (a.trk.cx || []).filter(c => c[1] <= t + .02);
     a.trk.r = a.trk.r.map(r => [r[0], Math.min(r[1], t)]).filter(r => r[1] - r[0] > .05); a.trk.fx = a.trk.fx.filter(f => f <= t + .02);
   });
+  if (!resume && cfg.tool && cfg.tool !== 'none') {
+    sess.made = sess.made || [];
+    ancs.forEach(a => {
+      if (annList().some(d => d.follow === a.id && d.type === cfg.tool && t >= d.t0 - .05 && t <= d.t1 + .05)) return;
+      const d = svMake(cfg.tool, a, t, svCap(t + dur + 1)); if (d) { S.m.ann = annList().concat([d]); annFired.add(d.id); sess.made.push(d.id); }
+    });
+  }
   const st0 = A(); st0.sel = null;
   S.tracking = true; document.body.classList.add('trk-on'); annHold = null; annLast = null;
   st.state = 'run'; st.lost = null; st.done = null; st.err = ''; st.set = false;
@@ -176,7 +183,7 @@ function svFinish(info) {
   if (info.reason === 'lost' && lostIds.length) {
     const sc = {}; (info.results || []).forEach(r => { sc[r.id] = r.score; });
     const am = {}; (info.results || []).forEach(r => { am[r.id] = r.amb; });
-    st.state = 'lost'; st.lost = { ids: lostIds, why: info.why || 'low', t: info.t, score: sc, amb: am };
+    st.state = 'lost'; st.lost = { ids: lostIds, pending: lostIds.slice(), why: info.why || 'low', t: info.t, score: sc, amb: am };
     try { v.currentTime = info.t; } catch (e) { }
     A().sel = annById(lostIds[0]) || null;
     annSave(); renderAnnTools(); return;
@@ -203,10 +210,11 @@ function svDone(note) {
   const ids = sess.ids.filter(id => annById(id));
   const tEnd = Math.max(sess.t0, ...ids.map(id => { const a = annById(id); return a.kf[a.kf.length - 1].t; }));
   const ext = svExtend(tEnd, ids);
+  (sess.made || []).forEach(id => { const d = annById(id); if (d) d.t1 = Math.max(d.t0 + 1, Math.min(d.t1, svCap(tEnd + .3))); });
   st.state = 'done'; st.lost = null; /* un même croisement peut se découper en plusieurs « sorties » successives : on fusionne ceux qui se touchent (tous joueurs confondus) */
   const cxs = []; ids.forEach(id => ((annById(id).trk || {}).cx || []).forEach(c => { if (c[1] > sess.t0 - .01) cxs.push([c[0], c[1]]); })); cxs.sort((x, y) => x[0] - y[0]);
   let ncx = 0, ce = -9; cxs.forEach(c => { if (c[0] - ce > .8) ncx++; ce = Math.max(ce, c[1]); });
-  st.done = { cx: ncx, dur: tEnd - sess.t0, n: ids.length, fixes: sess.fixes, ext, tEnd, note: note || '' };
+  st.done = { cx: ncx, dur: tEnd - sess.t0, n: ids.length, fixes: sess.fixes, ext, tEnd, note: note || '', made: (sess.made || []).map(id => annById(id)).filter(Boolean).map(d => ANN_NAMES[d.type] || d.type) };
   annSave(); renderAnnTools();
 }
 /* « Terminer ici » : on garde ce qui a été suivi, l'ancre perdue reste sur sa dernière bonne position */
@@ -256,19 +264,15 @@ function svWho(ancs) { return ancs.find(a => a.id === SV.who) || ancs.find(a => 
 function svAssocHtml(ancs) {
   if (!ancs.length) return '';
   const who = svWho(ancs);
-  return `<div class="trk-as"><div class="trk-h2">Associer un outil à un joueur</div>
-    <div class="ann-row"><span class="ann-l">1 · Joueur</span>${ancs.map(a => `<button class="btn small ${a === who ? 'primary' : ''}" type="button" data-trk="who:${a.id}"><i class="trk-d trk-dm" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i> ${esc(annName(a))}</button>`).join('')}</div>
-    <div class="ann-row"><span class="ann-l">2 · Outil</span>${SV_TOOLS.map(([k, n]) => `<button class="btn small" type="button" data-trk="mk:${k}">${n}</button>`).join('')}</div>
-    <div class="trk-hint">L’outil se pose sur <b>${esc(annName(who))}</b>, à l’image affichée, et le suit tout seul (aussi dans l’export). Couleur, animation et arrêt sur image : ceux des lignes de réglage du panneau. Tu peux ensuite le déplacer ou le supprimer.</div></div>`;
+  return `<div class="trk-as"><div class="trk-h2">Attacher un autre outil à un joueur</div>
+    ${ancs.length > 1 ? `<div class="ann-row"><span class="ann-l">Joueur</span>${ancs.map(a => `<button class="btn small ${a === who ? 'primary' : ''}" type="button" data-trk="who:${a.id}"><i class="trk-d trk-dm" style="background:${a.col}">${esc(String(a.label || a.n || ''))}</i> ${esc(annName(a))}</button>`).join('')}</div>` : ''}
+    <div class="ann-row"><span class="ann-l">Outil</span>${SV_TOOLS.map(([k, n]) => `<button class="btn small" type="button" data-trk="mk:${k}">${n}</button>`).join('')}</div>
+    <div class="trk-hint">Posé sur <b>${esc(annName(who))}</b> à l’image affichée ; il le suit, y compris dans l’export.</div></div>`;
 }
-function svAssoc(kind) {
-  if (S.tracking) return;
-  const st = A(), v = V(), t = v.currentTime || 0, p = svWho(svAncs(t)), cv = document.getElementById('annc');
-  if (!p || !cv) { toast('Pose d’abord un joueur avec l’outil « Joueur ».', 3000); return; }
+/* fabrique un outil attaché à un joueur (sans rien enregistrer) : posé sur lui à l'instant t, il le suit ensuite */
+function svMake(kind, p, t, t1) {
+  const st = A(), cv = document.getElementById('annc'); if (!p || !cv) return null;
   const s = pjPos(p, t), R = annRect(cv), asp = R.h / R.w;
-  /* durée : jusqu'au bout de la zone suivie qui contient cet instant ; sinon la durée réglée */
-  const rg = ((p.trk && p.trk.r) || []).find(r => t >= r[0] - .1 && t <= r[1] + .1);
-  let t1 = rg ? rg[1] : t + st.dur; if (t1 - t < 1) t1 = t + st.dur; t1 = svCap(t1);
   const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: kind, col: st.col, anim: st.anim, t0: t, t1 };
   if (kind === 'circle' || kind === 'spot' || kind === 'faisceau' || kind === 'pilier') a.a = { x: s.x, y: s.y, r: (kind === 'faisceau' ? .06 : kind === 'spot' ? .045 : .04) * (st.sz || 1) };
   else if (kind === 'repere') a.a = { x: s.x, y: Math.max(.03, s.y - .12), r: .02 * (st.sz || 1) }; /* la pointe un peu au-dessus de l'ancre (posée aux pieds) */
@@ -283,24 +287,37 @@ function svAssoc(kind) {
   }
   if (ANN_FLOOR[kind]) a.k = st.persp;
   if (!ANN_RT[kind] && st.sz && st.sz !== 1) a.sz = st.sz;
-  if (st.dl) a.dl = st.dl;
+  if (st.dl) a.dl = st.dl; if (!st.kc && ANN_KC[kind]) a.kc = 0;
   if (kind === 'trainee') a.col = ANN_NOIR; else if (ANN_TOOLCOL[kind] && st.colAuto) a.col = ANN_TOOLCOL[kind];
   a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t));
-  annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
+  if (st.freeze) a.freeze = st.freeze;
+  return a;
+}
+function svAssoc(kind) {
+  if (S.tracking) return;
+  const st = A(), v = V(), t = v.currentTime || 0, p = svWho(svAncs(t));
+  if (!p) { toast('Pose d’abord un joueur avec l’outil « Joueur ».', 3000); return; }
+  /* durée : jusqu'au bout de la zone suivie qui contient cet instant ; sinon la durée réglée */
+  const rg = ((p.trk && p.trk.r) || []).find(r => t >= r[0] - .1 && t <= r[1] + .1);
+  let t1 = rg ? rg[1] : t + st.dur; if (t1 - t < 1) t1 = t + st.dur; t1 = svCap(t1);
+  const a = svMake(kind, p, t, t1); if (!a) return;
+  annPush(); S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
   toast('🔗 ' + ANN_NAMES[kind] + ' posé sur ' + annName(p) + ' : il le suit. Glisse-le pour le déplacer.', 4000);
 }
+const SV_TOOL_CHIPS = [['faisceau', 'Projecteur'], ['pilier', 'Pilier'], ['circle', 'Cercle'], ['spot', 'Spot'], ['repere', 'Repère ▼'], ['none', 'Aucun']];
+const SV_TOL_SHORT = { 1: 'Très stricte', 2: 'Stricte', 3: 'Normale', 4: 'Souple', 5: 'Très souple' };
+/* réglages avancés : une ligne et une phrase par réglage (repliés par défaut) */
 function svSettings(cfg) {
-  const o = TRK.TOL[cfg.tol];
+  const ch = (act, cur, items) => items.map(([k, n]) => `<button class="btn small ${String(cur) === String(k) ? 'primary' : ''}" type="button" data-trk="${act}:${k}">${n}</button>`).join('');
   return `<div class="trk-set">
-    <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}">${n} · ${SV_TOL[n]}</button>`).join('')}</div>
-    <ul class="trk-ul"><li>La ressemblance avec le joueur descend sous ${Math.round(o.thr * 100)} %</li><li>Deux joueurs se ressemblent à moins de ${Math.round(o.amb * 100)} points près</li><li>L’ancre saute de plus de ${String(o.jump).replace('.', ',')} fois la taille de la zone en une image</li></ul>
+    <div class="ann-row"><span class="ann-l">Précision</span>${ch('tol', cfg.tol, [1, 2, 3, 4, 5].map(n => [n, SV_TOL_SHORT[n]]))}</div>
     <div class="trk-hint">${SV_TNOTE[cfg.tol]}</div>
-    <div class="ann-row"><span class="ann-l">Traverser les croisements</span>${[[1, 'Oui'], [0, 'Non']].map(([k, n]) => `<button class="btn small ${(cfg.cross !== false) === !!k ? 'primary' : ''}" type="button" data-trk="cross:${k}">${n}</button>`).join('')}</div>
-    <div class="trk-hint">Oui : quand deux joueurs se croisent, l’app continue « à l’aveugle » en suivant leur direction, puis les retrouve à la sortie grâce à la couleur du maillot et au sens de course. Elle s’arrête si elle n’est pas sûre. Non : elle s’arrête dès que deux joueurs se mélangent.</div>
-    <div class="ann-row"><span class="ann-l">Zone autour du joueur</span>${['S', 'M', 'L'].map(z => `<button class="btn small ${cfg.zone === z ? 'primary' : ''}" type="button" data-trk="zone:${z}">${SV_ZONE[z]}</button>`).join('')}</div>
-    <div class="trk-hint">Petite : le maillot seul, plus précis quand les joueurs sont serrés. Grande : plus stable si le joueur tourne, mais peut accrocher un voisin.</div>
-    <div class="ann-row"><span class="ann-l">Durée maximale</span><button class="btn small" type="button" data-trk="dur:-1" aria-label="Moins de durée">−</button><b class="trk-big">${cfg.dur} s</b><button class="btn small" type="button" data-trk="dur:1" aria-label="Plus de durée">+</button></div>
-    <div class="trk-hint">De 4 à 15 s. Au-delà de 6 à 7 s il y a plus de risques de croisements : « Poursuivre » enchaîne par morceaux, en vérifiant à chaque fois. La vidéo avance au ralenti pendant le suivi (vitesse automatique, son coupé).</div>
+    <div class="ann-row"><span class="ann-l">Croisements</span>${ch('cross', cfg.cross !== false ? 1 : 0, [[1, 'Traverser'], [0, 'M’arrêter']])}</div>
+    <div class="trk-hint">Traverser : l’app continue quand deux joueurs se croisent, et s’arrête si elle n’est pas sûre d’eux à la sortie.</div>
+    <div class="ann-row"><span class="ann-l">Zone du joueur</span>${ch('zone', cfg.zone, [['S', 'Petite'], ['M', 'Moyenne'], ['L', 'Grande']])}</div>
+    <div class="trk-hint">Petite : plus précis quand les joueurs sont serrés. Grande : plus stable si le joueur tourne.</div>
+    <div class="ann-row"><span class="ann-l">Durée</span><button class="btn small" type="button" data-trk="dur:-1" aria-label="Moins de durée">−</button><b class="trk-big">${cfg.dur} s</b><button class="btn small" type="button" data-trk="dur:1" aria-label="Plus de durée">+</button></div>
+    <div class="trk-hint">De 4 à 15 s par suivi ; « Poursuivre » enchaîne les suivis.</div>
   </div>`;
 }
 function svHtml() { try { return svHtml0(); } catch (e) { console.error(e); return ''; } }
@@ -310,39 +327,35 @@ function svHtml0() {
   const ancs = st.state === 'idle' ? svAncs(t) : [], ids = st.state === 'idle' ? ancs.map(a => a.id) : (sess ? sess.ids.filter(id => annById(id)) : []);
   if (st.state === 'idle' && !ids.length && a0.tool !== 'joueur' && a0.tool !== 'espace') return '';
   const o = TRK.TOL[cfg.tol], thr = Math.round(o.thr * 100);
-  const pill = st.state === 'run' ? 'en cours' : st.state === 'lost' ? 'arrêté' : st.state === 'done' ? 'terminé' : (ids.length ? ids.length + ' ancre' + (ids.length > 1 ? 's' : '') : 'aucune ancre');
-  const sum = 'Tolérance ' + cfg.tol + ' · ' + SV_TOL[cfg.tol] + ' · zone ' + cfg.zone + ' · ' + cfg.dur + ' s maximum · vitesse automatique';
-  let h = `<div class="trk-box"><div class="trk-h"><span>Suivi automatique</span><span class="trk-pill">${pill}</span></div>`;
+  const pill = st.state === 'run' ? 'en cours' : st.state === 'lost' ? 'arrêté' : st.state === 'done' ? 'terminé' : (ids.length ? ids.length + ' joueur' + (ids.length > 1 ? 's' : '') : '');
+  const adv = `<div class="trk-adv"><button class="btn small ghost" type="button" data-trk="set">⚙ Avancé ${st.set ? '▴' : '▾'}</button></div>`;
+  let h = `<div class="trk-box"><div class="trk-h"><span>Suivi automatique</span>${pill ? `<span class="trk-pill">${pill}</span>` : ''}</div>`;
   h += ids.map(id => svRow(annById(id), st, thr)).join('');
   if (st.state === 'idle') {
     const why = svCan(), ctx = svCtx(ancs, t), q = annSeqAt(t), tracked = annList().some(a => a.trk && a.trk.r && a.trk.r.length);
-    if (!ids.length) h += '<div class="trk-hint">Touche un joueur pour poser une ancre (outil « Joueur »). Pour un espace : outil « Espace », puis touche deux ancres.</div>';
+    if (!ids.length) h += '<div class="trk-hint">Touche un joueur sur l’image (outil « Joueur »). Pour un espace : outil « Espace », puis deux joueurs.</div>';
     if (st.err) h += `<div class="trk-ko"><b>Suivi impossible</b>${esc(st.err)}</div>`;
     else if (why && ids.length) h += `<div class="trk-ko"><b>Suivi indisponible sur cette vidéo</b>${esc(why)}</div>`;
-    const lab = ctx === 'end' ? 'Poursuivre +' + cfg.dur + ' s' : ctx === 'in' ? 'Reprendre ici' : 'Suivre ' + cfg.dur + ' s';
-    h += `<div class="ann-row">${ids.length && !why ? `<button class="btn primary big" type="button" data-trk="go">▶ ${lab}</button>` : ''}<button class="btn big" type="button" data-trk="set">Réglages</button>${q && tracked ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
-    if (ctx === 'in') h += '<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Remets l’ancre sur le bon joueur sur cette image, puis « Reprendre ici » : tout ce qui suit est refait.</div>';
-    h += svAssocHtml(ancs);
-    h += `<div class="trk-hint">${sum}</div>`;
-    if (st.set) h += svSettings(cfg);
+    if (ids.length && ctx !== 'end' && ctx !== 'in') h += `<div class="trk-hint" style="margin-bottom:2px">Attacher à ${ids.length > 1 ? 'chaque joueur' : 'ce joueur'} :</div><div class="trk-tools">${SV_TOOL_CHIPS.map(([k, n]) => `<button class="btn small ${(cfg.tool || 'none') === k ? 'primary' : ''}" type="button" data-trk="tool:${k}">${n}</button>`).join('')}</div>`;
+    const lab = ctx === 'end' ? 'Poursuivre +' + cfg.dur + ' s' : ctx === 'in' ? 'Reprendre ici' : 'Suivre';
+    h += `<div class="ann-row">${ids.length && !why ? `<button class="btn primary big" type="button" data-trk="go">▶ ${lab}</button>` : ''}${q && tracked ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
+    if (ctx === 'in') h += '<div class="trk-hint">Une ancre a glissé sur un autre joueur ? Remets-la sur le bon joueur, puis « Reprendre ici ».</div>';
+    h += adv;
+    if (st.set) h += svSettings(cfg) + svAssocHtml(ancs);
   } else if (st.state === 'run') {
-    h += `<div class="trk-prog"><i id="trk-pf"></i></div><div class="ann-row"><b class="trk-t" id="trk-pt">0,0 s / ${svdec(sess ? sess.plan : cfg.dur)} s</b><span class="grow"></span><button class="btn danger big" type="button" data-trk="stop">Arrêter</button></div>
-      <div class="trk-hint">La vidéo avance au ralenti. L’app s’arrête toute seule dès qu’elle n’est plus sûre d’un joueur.</div>`;
+    h += `<div class="trk-prog"><i id="trk-pf"></i></div><div class="ann-row"><b class="trk-t" id="trk-pt">0,0 s / ${svdec(sess ? sess.plan : cfg.dur)} s</b><span class="grow"></span><button class="btn danger big" type="button" data-trk="stop">Arrêter</button></div>`;
   } else if (st.state === 'lost' && st.lost) {
-    const L = st.lost, names = L.ids.map(id => { const a = annById(id); return a ? annName(a) : ''; }).filter(Boolean).join(' · '), main = L.ids[0], sc = L.score[main], am = L.amb && L.amb[main];
-    const short = names.replace(/Joueur /g, '');
-    h += `<div class="trk-ko"><b>Contact perdu : ${esc(L.ids.length > 1 ? 'Joueurs ' + short : names)}</b>${esc(SV_WHY[L.why] || SV_WHY.low)}${L.why === 'amb' && am != null ? ' Écart de ressemblance avec l’autre joueur : ' + Math.max(0, Math.round(am * 100)) + ' point' + (Math.round(am * 100) > 1 ? 's' : '') + ' (il en faut au moins ' + Math.round(o.amb * 100) + ').' : (sc != null && L.why !== 'cross' ? ' Confiance ' + Math.round(sc * 100) + ' % (seuil ' + thr + ' %).' : '')}</div>
-      <ol class="trk-ol"><li>Vérifie que chaque ancre est sur son joueur et glisse celle qui ne l’est pas (${esc(short)}) sur cette même image. Si tu avances la vidéo d’abord, remets-les toutes.</li><li>Appuie sur « Reprendre » : le suivi repart de ce point.</li></ol>
-      <div class="ann-row"><button class="btn primary big" type="button" data-trk="resume">Reprendre</button><button class="btn big" type="button" data-trk="endhere">Terminer ici</button><button class="btn danger big" type="button" data-trk="cancel">Annuler</button></div>
-      <div class="ann-row"><span class="ann-l">Tolérance</span>${[1, 2, 3, 4, 5].map(n => `<button class="btn small ${cfg.tol === n ? 'primary' : ''}" type="button" data-trk="tol:${n}" title="${SV_TOL[n]}">${n}</button>`).join('')}<span class="trk-hint" style="flex:1 1 140px">${SV_TOL[cfg.tol]} — tu peux la changer avant de reprendre.</span></div>`;
+    const L = st.lost, nm = id => { const a = annById(id); return a ? annName(a) : ''; }, nxt = (L.pending && L.pending[0]) || L.ids[0];
+    const names = L.ids.map(nm).filter(Boolean).join(' · ');
+    h += `<div class="trk-ko"><b>${esc(names)} perdu à ${esc(svT(L.t))}</b>${esc(SV_WHY[L.why] || SV_WHY.low)}</div>
+      <div class="trk-hint trk-tap">👆 <b>Touche ${esc(nm(nxt))} sur la vidéo</b> : le suivi repart tout seul. Tu peux ajuster avant de relâcher.</div>
+      <div class="ann-row"><button class="btn big danger" type="button" data-trk="endhere">Terminer ici</button><button class="btn small ghost" type="button" data-trk="cancel">Annuler le suivi</button></div>`;
   } else if (st.state === 'done' && st.done) {
-    const D = st.done, q = annSeqAt(t);
-    h += `<div class="trk-ok"><b>Suivi terminé</b>${svdec(D.dur)} s · ${D.n} ancre${D.n > 1 ? 's' : ''} · ${D.fixes} correction${D.fixes > 1 ? 's' : ''}${D.cx ? '<br>↔ ' + D.cx + ' croisement' + (D.cx > 1 ? 's' : '') + ' traversé' + (D.cx > 1 ? 's' : '') + ' (repère ◇ sur la frise) : regarde-le' + (D.cx > 1 ? 's' : '') + ' pour vérifier que chacun a gardé son joueur.' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>`;
-    h += `<div class="trk-hint">${D.ext ? 'Les ' + D.ext + ' dessin' + (D.ext > 1 ? 's' : '') + ' attaché' + (D.ext > 1 ? 's' : '') + ' ont été prolongés jusqu’à ' + svT(D.tEnd) + ' (↶ Annuler pour revenir). ' : ''}Les dessins attachés et les espaces suivent maintenant les joueurs en lecture normale, et dans l’export vidéo. Pour attacher un outil à un joueur : « Associer un outil » juste en dessous.</div>`;
-    h += svAssocHtml(svAncs(t));
-    h += `<div class="trk-hint">Une ancre a glissé sur un autre joueur sans que l’app s’arrête ? Place-toi sur l’image où ça dérape, remets l’ancre sur le bon joueur, puis « Reprendre ici » : tout ce qui suit est refait.</div>
-      <div class="ann-row"><button class="btn primary big" type="button" data-trk="go">▶ Poursuivre +${cfg.dur} s</button><button class="btn big" type="button" data-trk="set">Réglages</button>${q ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
-    if (st.set) h += svSettings(cfg);
+    const D = st.done, q = annSeqAt(t), who = ids.map(id => annName(annById(id))).join(' · ');
+    h += `<div class="trk-ok"><b>✓ Suivi terminé</b> · ${svdec(D.dur)} s${D.made && D.made.length ? '<br>' + esc(D.made[0]) + ' attaché à ' + esc(who) + ' : il le suit en lecture et dans l’export.' : ''}${D.fixes ? '<br>' + D.fixes + ' correction' + (D.fixes > 1 ? 's' : '') : ''}${D.cx ? '<br>↔ ' + D.cx + ' croisement' + (D.cx > 1 ? 's' : '') + ' traversé' + (D.cx > 1 ? 's' : '') + ' (◇ sur la frise) : vérifie que chaque joueur est resté le bon.' : ''}${D.note ? '<br>' + esc(D.note) : ''}</div>
+      <div class="ann-row"><button class="btn primary big" type="button" data-trk="go">▶ Poursuivre +${cfg.dur} s</button>${q ? '<button class="btn big" type="button" data-trk="exp">Exporter la séquence</button>' : ''}</div>`;
+    h += adv;
+    if (st.set) h += svSettings(cfg) + svAssocHtml(svAncs(t));
   }
   return h + '</div>';
 }
@@ -439,6 +452,7 @@ document.addEventListener('click', e => {
   if (act === 'who') SV.who = val;
   else if (act === 'mk') { svAssoc(val); return; }
   else if (act === 'set') st.set = !st.set;
+  else if (act === 'tool') svSetCfg('tool', val);
   else if (act === 'tol') svSetCfg('tol', Number(val));
   else if (act === 'cross') svSetCfg('cross', val === '1');
   else if (act === 'zone') svSetCfg('zone', val);
@@ -454,3 +468,25 @@ window.addEventListener('keydown', e => {
 }, true);
 /* si l'app passe en arrière-plan, la lecture se fige : on arrête proprement */
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.tracking) { svAbort(); toast('Suivi interrompu : l’app est passée en arrière-plan.', 4000); } });
+
+/* ---- contact perdu : on touche le joueur sur la vidéo (on peut glisser pour ajuster), au relâchement le suivi repart ---- */
+let svTap = null;
+function svSetPos(a, t, p) {
+  let kf = null, bd = .06; a.kf.forEach(k => { const d = Math.abs(k.t - t); if (d < bd) { bd = d; kf = k; } });
+  if (!kf) { kf = { t, x: p.x, y: p.y }; a.kf.push(kf); a.kf.sort((x, y) => x.t - y.t); }
+  kf.x = p.x; kf.y = p.y;
+}
+function svLostDown(p) {
+  const st = svSt(); if (st.state !== 'lost' || !st.lost || S.tracking) return false;
+  const id = (st.lost.pending && st.lost.pending[0]) || st.lost.ids[0], a = annById(id); if (!a) return false;
+  svTap = { id, t: V().currentTime }; svSetPos(a, svTap.t, p); return true;
+}
+function svLostMove(p) { if (!svTap) return; const a = annById(svTap.id); if (a) svSetPos(a, svTap.t, p); }
+function svLostUp() {
+  if (!svTap) return; const st = svSt(), tp = svTap; svTap = null;
+  if (!st.lost) return;
+  st.lost.pending = (st.lost.pending || st.lost.ids.slice()).filter(id => id !== tp.id);
+  A().sel = annById(st.lost.pending[0]) || A().sel;
+  if (st.lost.pending.length) { renderAnnTools(); return; }
+  svStart(true);
+}
