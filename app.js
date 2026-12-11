@@ -843,8 +843,8 @@ function bindStatic() {
     toast('Cette vidéo ne se lit pas ici. Essaie un fichier MP4 (H.264).');
   });
   window.addEventListener('beforeunload', e => { if (S.m && S.videoReady) { e.preventDefault(); e.returnValue = ''; } });
-  v.addEventListener('play', () => $('#playicon').setAttribute('d', 'M6 4h4v16H6zM14 4h4v16h-4z'));
-  v.addEventListener('pause', () => $('#playicon').setAttribute('d', 'M7 4.5v15l13-7.5z'));
+  v.addEventListener('play', () => { $('#playicon').setAttribute('d', 'M6 4h4v16H6zM14 4h4v16h-4z'); document.querySelectorAll('.frplay').forEach(b => { b.textContent = '⏸ Pause'; }); });
+  v.addEventListener('pause', () => { $('#playicon').setAttribute('d', 'M7 4.5v15l13-7.5z'); document.querySelectorAll('.frplay').forEach(b => { b.textContent = '▶ Lecture'; }); });
   window.addEventListener('resize', () => {
     if (S.view !== 'match') return;
     const c = window.innerHeight < 860 && window.innerWidth > 900;

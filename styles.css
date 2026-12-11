@@ -522,3 +522,5 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 .trk-tools{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
 .trk-adv{margin-top:8px}.btn.ghost{background:transparent;color:var(--muted);border-color:transparent}
 .trk-tap{font-size:15px;color:var(--text);margin:8px 0}
+.fr-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 4px;position:sticky;bottom:0;z-index:5;background:var(--panel);padding:8px 0;border-top:1px solid var(--line)}
+.fr-ctl .frplay{min-width:104px}

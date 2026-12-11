@@ -442,7 +442,7 @@ function renderAnnTools() {
     ${svTop ? '' : sv}
     <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
-    ${annFriseHtml(list, sel)}`;
+    ${annCtlHtml()}${annFriseHtml(list, sel)}`;
   if (typeof svReveal === 'function') svReveal();
 }
 /* une ligne de réglage : titre bien visible à gauche (avec une précision en petit), boutons à droite */
@@ -496,6 +496,10 @@ function annToolHint(st, sel) {
   if (st.tool === 'bandeau' && !sel) return '<div class="ann-row ann-hint"><span>Touche la vidéo à l’endroit du bandeau : tu tapes le <b>titre</b> (blanc) puis le <b>sous-titre</b> (couleur choisie ci-dessus).</span></div>';
   if (st.tool === 'trainee' && !sel) return '<div class="ann-row ann-hint"><span>Glisse <b>du départ vers le joueur</b> : les traits effilés le suivent. Mets-le sur un joueur suivi pour qu’il l’accompagne.</span></div>';
   return sel ? '' : '<div class="ann-row ann-hint"><span>Glisse sur la vidéo pour dessiner.</span></div>';
+}
+function annCtlHtml() {
+  const v = V();
+  return `<div class="fr-ctl"><button class="btn small" type="button" data-act="seek" data-d="-1" aria-label="Reculer d’une seconde">−1 s</button><button class="btn small" type="button" data-act="frame" data-d="-1" aria-label="Image précédente">−1 img</button><button class="btn primary frplay" type="button" data-act="play" aria-label="Lecture ou pause">${v.paused ? '▶ Lecture' : '⏸ Pause'}</button><button class="btn small" type="button" data-act="frame" data-d="1" aria-label="Image suivante">+1 img</button><button class="btn small" type="button" data-act="seek" data-d="1" aria-label="Avancer d’une seconde">+1 s</button><span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${A().undo.length ? '' : 'disabled'} aria-label="Annuler la dernière action">↶ Annuler</button></div>`;
 }
 function annFriseHtml(list, sel) {
   if (!list.length) return '';
