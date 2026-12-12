@@ -19,6 +19,12 @@ const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ri
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
 let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null, annPrev = null, annLive = false, annBank = null;
+/* un dessin posé au même instant qu'un arrêt sur image rejoint cet arrêt (il disparaît avec lui) ; retourne true si c'est le cas */
+function annJoin(a) {
+  if (a.freeze || a.type === 'joueur' || a.type === 'espace' || a.type === 'focus') return false;
+  const o = annList().find(x => x.freeze && x.id !== a.id && !x.follow && Math.abs(x.t0 - a.t0) < .15); if (!o) return false;
+  a.freeze = o.freeze; return true;
+}
 /* fin d'un arrêt sur image : on garde sa durée réelle, pour que le délai « Apparaît après » des dessins sans arrêt propre continue de compter */
 function annHoldEnd() { if (annHold) annBank = { vt: annHold.vt, secs: (performance.now() - annHold.st) / 1000 }; annHold = null; }
 /* « travail » = mode annotation + vidéo en pause (tout est montré) ; pendant un aperçu on voit les dessins comme en lecture */
@@ -690,7 +696,7 @@ function annAddBandeau(p, t) {
     if (!ti) return;
     annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: sub ? 'soustitre' : 'bandeau', col: st.col, anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), label: ti, a: { x: p.x, y: p.y }, freeze: 0 };
     if (!sub) a.sub = su || ''; if (st.dl) a.dl = st.dl; if (st.sz && st.sz !== 1) a.sz = st.sz;
-    S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast((sub ? 'Sous-titre posé' : 'Bandeau posé') + '. Glisse-le pour le déplacer ; double-touche-le pour changer le texte.', 4000);
+    const jn = annJoin(a); S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast((sub ? 'Sous-titre posé' : 'Bandeau posé') + (jn ? ' : il fait partie de l’arrêt sur image de ce moment (il disparaît avec lui). Change « Arrêt sur image » pour modifier.' : '. Glisse-le pour le déplacer ; double-touche-le pour changer le texte.'), jn ? 6000 : 4000);
   });
 }
 /* fenêtre de saisie du texte (création et modification) : remplace les petites fenêtres du navigateur, peu fiables sur tablette */
@@ -729,7 +735,7 @@ function annZoneClose(st, t) {
   const cx = z.reduce((q, c) => q + c.x, 0) / z.length, cy = z.reduce((q, c) => q + c.y, 0) / z.length;
   annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: 'zone', col: st.col, anim: st.anim === 'tourne' ? 'fixe' : st.anim, t0: t, t1: Math.min(t + st.dur, V().duration || t + st.dur), a: { x: cx, y: cy }, pts: z.map(c => [c.x - cx, c.y - cy]) };
   if (st.freeze) a.freeze = st.freeze; if (st.dl) a.dl = st.dl; if (!st.kc) a.kc = 0;
-  st.zpts = null; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
+  annJoin(a); st.zpts = null; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
 }
 /* fond noir et blanc : un « dessin » sans forme, qui grise la vidéo tant qu'il est affiché */
 function annAddFocus(t) {
@@ -798,7 +804,7 @@ function annInit() {
     if (!ANN_RT[a.type] && st.sz && st.sz !== 1) a.sz = st.sz;
     if (st.dl) a.dl = st.dl; if (!st.kc && ANN_KC[a.type]) a.kc = 0;
     const nf = annNearAnchor({ x: a.a.x, y: a.a.y }, t); if (nf) { a.follow = nf.id; a.fo = Object.assign({}, annAnchor(nf, t)); }
-    annPush(); if (st.freeze) a.freeze = st.freeze; S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
+    annPush(); if (st.freeze) a.freeze = st.freeze; annJoin(a); S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
     if (nf) toast('🔗 Ce dessin suit ' + annName(nf) + '. Ligne « Suit » pour changer ou arrêter.', 4000);
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { annMove = null; annDrag = null; if (typeof svTap !== 'undefined') svTap = null; });
