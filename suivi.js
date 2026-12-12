@@ -118,7 +118,7 @@ function svStart(resume) {
     sess.made = sess.made || [];
     ancs.forEach(a => {
       if (annList().some(d => d.follow === a.id && d.type === cfg.tool && t >= d.t0 - .05 && t <= d.t1 + .05)) return;
-      const d = svMake(cfg.tool, a, t, svCap(t + dur + 1)); if (d) { S.m.ann = annList().concat([d]); annFired.add(d.id); sess.made.push(d.id); }
+      const d = svMake(cfg.tool, a, t, svCap(t + (A().dur || 4))); if (d) { S.m.ann = annList().concat([d]); annFired.add(d.id); sess.made.push(d.id); }
     });
   }
   const st0 = A(); st0.sel = null;
@@ -201,7 +201,9 @@ function svExtend(tEnd, ids) {
     if (d.type === 'joueur') { if (ids.includes(d.id)) d.t1 = Math.max(d.t1, svCap(tEnd + 1)); return; }
     const fs = d.type === 'espace' ? [d.p1, d.p2] : (d.follow ? [d.follow] : []);
     const hit = fs.some(id => { const f = annById(id); return ids.includes(id) || (f && f.type === 'espace' && (ids.includes(f.p1) || ids.includes(f.p2))); });
-    if (hit && d.t1 < tEnd) { d.t1 = tEnd; n++; }
+    /* un outil attaché à un joueur disparaît au bout du temps « Reste » choisi, même si le suivi continue */
+    const lim = d.cap ? Math.min(tEnd, d.t0 + d.cap) : tEnd;
+    if (hit && d.t1 < lim) { d.t1 = lim; n++; }
   });
   return n;
 }
@@ -210,7 +212,7 @@ function svDone(note) {
   const ids = sess.ids.filter(id => annById(id));
   const tEnd = Math.max(sess.t0, ...ids.map(id => { const a = annById(id); return a.kf[a.kf.length - 1].t; }));
   const ext = svExtend(tEnd, ids);
-  (sess.made || []).forEach(id => { const d = annById(id); if (d) d.t1 = Math.max(d.t0 + 1, Math.min(d.t1, svCap(tEnd + .3))); });
+  (sess.made || []).forEach(id => { const d = annById(id); if (d) d.t1 = Math.max(d.t0 + 1, Math.min(d.t1, svCap(tEnd + .3), d.t0 + (d.cap || 99))); });
   st.state = 'done'; st.lost = null; /* un même croisement peut se découper en plusieurs « sorties » successives : on fusionne ceux qui se touchent (tous joueurs confondus) */
   const cxs = []; ids.forEach(id => ((annById(id).trk || {}).cx || []).forEach(c => { if (c[1] > sess.t0 - .01) cxs.push([c[0], c[1]]); })); cxs.sort((x, y) => x[0] - y[0]);
   let ncx = 0, ce = -9; cxs.forEach(c => { if (c[0] - ce > .8) ncx++; ce = Math.max(ce, c[1]); });
@@ -289,7 +291,7 @@ function svMake(kind, p, t, t1) {
   if (!ANN_RT[kind] && st.sz && st.sz !== 1) a.sz = st.sz;
   if (st.dl) a.dl = st.dl; if (!st.kc && ANN_KC[kind]) a.kc = 0;
   if (kind === 'trainee') a.col = ANN_NOIR; else if (ANN_TOOLCOL[kind] && st.colAuto) a.col = ANN_TOOLCOL[kind];
-  a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t));
+  a.follow = p.id; a.fo = Object.assign({}, annAnchor(p, t)); a.cap = st.dur || 4;
   if (st.freeze) a.freeze = st.freeze;
   return a;
 }
@@ -299,7 +301,7 @@ function svAssoc(kind) {
   if (!p) { toast('Pose d’abord un joueur avec l’outil « Joueur ».', 3000); return; }
   /* durée : jusqu'au bout de la zone suivie qui contient cet instant ; sinon la durée réglée */
   const rg = ((p.trk && p.trk.r) || []).find(r => t >= r[0] - .1 && t <= r[1] + .1);
-  let t1 = rg ? rg[1] : t + st.dur; if (t1 - t < 1) t1 = t + st.dur; t1 = svCap(t1);
+  const t1 = svCap(t + (st.dur || 4)); void rg;
   const a = svMake(kind, p, t, t1); if (!a) return;
   annPush(); S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools();
   toast('🔗 ' + ANN_NAMES[kind] + ' posé sur ' + annName(p) + ' : il le suit. Glisse-le pour le déplacer.', 4000);

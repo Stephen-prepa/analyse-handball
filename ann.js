@@ -585,7 +585,7 @@ document.addEventListener('click', e => {
   const [k, v] = t.dataset.ann.split(':'); const val = t.dataset.ann.slice(k.length + 1);
   if (k === 'tool') { st.tool = val; st.sel = null; st.pair = null; if (val !== 'joueur') st.follow = null; st.zpts = null; if (val === 'trainee') st.col = ANN_NOIR; else if (val === 'bandeau') st.col = ANN_CYAN; else if (st.col === ANN_NOIR) st.col = ANN_COLS[0]; if (st.colAuto && ANN_TOOLCOL[val]) st.col = ANN_TOOLCOL[val]; if (st.perspAuto !== false) st.persp = ANN_PD[val] || .6; } else if (k === 'col') { st.col = val; st.colAuto = false; if (st.sel) { annPush(); st.sel.col = val; annSave(); } }
   else if (k === 'anim') { st.anim = val; if (st.sel) { annPush(); st.sel.anim = val; annSave(); } }
-  else if (k === 'dur') { st.dur = Number(val); if (st.sel) { annPush(); st.sel.t1 = st.sel.type === 'joueur' ? st.sel.kf[st.sel.kf.length - 1].t + st.dur : st.sel.t0 + st.dur; annSave(); } }
+  else if (k === 'dur') { st.dur = Number(val); if (st.sel) { annPush(); st.sel.t1 = st.sel.type === 'joueur' ? st.sel.kf[st.sel.kf.length - 1].t + st.dur : st.sel.t0 + st.dur; if (st.sel.follow) st.sel.cap = st.dur; annSave(); } }
   else if (k === 'step') { const v = V(); v.pause(); v.currentTime = Math.max(0, Math.min(v.duration || 1e9, v.currentTime + Number(val))); setTimeout(renderAnnTools, 60); return; }
   else if (k === 'newp') { st.follow = null; st.sel = null; }
   else if (k === 'delkf' && st.sel && st.sel.type === 'joueur' && st.sel.kf.length > 1) { annPush(); const t = V().currentTime; let bi = 0; st.sel.kf.forEach((q, i) => { if (Math.abs(q.t - t) < Math.abs(st.sel.kf[bi].t - t)) bi = i; }); st.sel.kf.splice(bi, 1); st.sel.t0 = Math.min(st.sel.t0, st.sel.kf[0].t); annSave(); }
