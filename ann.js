@@ -18,7 +18,9 @@ const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessi
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
-let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
+let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null, annPrev = null, annLive = false;
+/* « travail » = mode annotation + vidéo en pause (tout est montré) ; pendant un aperçu on voit les dessins comme en lecture */
+const annWork = () => A().on && V().paused && !annPrev;
 function annScrubTo(x) {
   const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
   v.pause(); annHold = null; v.currentTime = Math.max(0, Math.min(v.duration || 1e9, s.ra + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (s.rb - s.ra)));
@@ -35,6 +37,7 @@ function annFreezeTick(v, cv) {
   if (S.tracking) { annLast = v.currentTime; annHold = null; return; } /* pendant le suivi, la vidéo ne doit pas s'arrêter toute seule */
   if (S.exporting && S.exportClean) { annLast = v.currentTime; annHold = null; return; } /* export « sans annotation » : aucun arrêt sur image */
   const t = v.currentTime, last = annLast; annLast = t;
+  if (annPrev && !v.paused && t > annPrev.end) { v.pause(); annPrev = null; return; } /* fin de l'aperçu */
   if (!v.paused) annHold = null;
   for (const id of [...annFired]) { const a = annList().find(x => x.id === id); if (!a || t < a.t0 - .05) annFired.delete(id); }
   if (v.paused) { if (annHold && annHold.until && performance.now() >= annHold.until) { annHold = null; v.play().catch(() => {}); } return; }
@@ -175,13 +178,13 @@ function annLabelHit(cx, cy) {
 /* le dessin est-il à afficher à l'instant t ? (durée + règle de l'arrêt sur image) */
 function annOn(a, t) {
   if (t < a.t0 || t > a.t1) return false;
-  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !(A().on && V().paused) && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return false;
+  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !annWork() && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return false;
   return true;
 }
 /* apparition progressive : 0 = pas encore là, 1 = là (entre les deux : fondu). Pendant un arrêt sur image on compte en temps réel, en lecture en temps de vidéo ; en pause simple, tout est visible */
 function annDelay(a, t) {
   const d = a.dl || 0; if (!d || a.type === 'joueur' || a.type === 'espace') return 1;
-  const v = V(); if (A().on && v.paused) return 1;
+  const v = V(); if (annWork()) return 1;
   let since;
   if (!v.paused) since = t - a.t0; else if (annHold && a.freeze) since = (performance.now() - (annHold.st || 0)) / 1000; else return 1;
   return Math.max(0, Math.min(1, (since - d) / .25));
@@ -301,11 +304,22 @@ function annSizeRow(st, sel) {
   const v = sel ? (ANN_RT[t] || t === 'zone' ? '' : Math.round((sel.sz || 1) * 100) + ' %') : Math.round((st.sz || 1) * 100) + ' %';
   return annRowG('Taille', sel ? 'ce dessin' + (ANN_RT[t] || t === 'zone' ? ' · ou tire la poignée blanche' : '') : 'prochains dessins', `<button class="btn small" type="button" data-ann="sz:.8" aria-label="Plus petit">−</button><button class="btn small" type="button" data-ann="sz:1.25" aria-label="Plus grand">+</button>${v ? `<span class="ann-sv">${v}</span>` : ''}`);
 }
+/* pastille « ⏱ 1 s » sur un dessin qui apparaît avec retard (mode travail seulement) */
+function annDelayPill(g, a, t, R) {
+  if (!a.dl || a.type === 'joueur' || a.type === 'espace' || !annOn(a, t)) return;
+  const p = (a.a && a.a.x != null) ? a.a : (a.pts && a.pts[0]) || null; if (!p) return;
+  const txt = '⏱ ' + String(a.dl).replace('.', ',') + ' s', fs = Math.max(11, R.h * .028);
+  g.save(); g.font = '700 ' + fs + 'px system-ui,sans-serif'; const w = g.measureText(txt).width + fs, h = fs * 1.5;
+  const x = Math.max(R.x + 2, Math.min(R.x + R.w - w - 2, R.x + p.x * R.w - w / 2)), y = Math.max(R.y + 2, Math.min(R.y + R.h - h - 2, R.y + p.y * R.h - h - fs * .8));
+  g.fillStyle = 'rgba(10,14,20,.85)'; g.strokeStyle = '#FFB020'; g.lineWidth = 1.5; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, h / 2) : g.rect(x, y, w, h); g.fill(); g.stroke();
+  g.fillStyle = '#FFB020'; g.textBaseline = 'middle'; g.fillText(txt, x + fs / 2, y + h / 2 + 1); g.restore();
+}
 function annDraw(g, a, t, R, phase, selected) {
   if (!annOn(a, t)) return;
-  const dk = annDelay(a, t); if (dk <= 0) return;
+  let dk = annDelay(a, t); if (dk <= 0) return;
+  if (annLive && a.dl && annWork() && a.type !== 'joueur' && a.type !== 'espace') dk *= .45; /* travail : estompé = « pas encore là en lecture » */
   annKT = annKt(a, t);
-  const fade = ((a.type === 'faisceau' || a.freeze || ((a.type === 'bandeau' || a.type === 'soustitre') && V().paused) || (A().on && V().paused)) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25)) * dk, loc = (t - a.t0) + phase;
+  const fade = ((a.type === 'faisceau' || a.freeze || ((a.type === 'bandeau' || a.type === 'soustitre') && V().paused) || annWork()) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25)) * dk, loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
@@ -393,7 +407,8 @@ function annFrame() {
   const ph = document.getElementById('annph'), fr = document.getElementById('annfr');
   const nt = document.getElementById('annt'); if (nt) nt.textContent = '▶ ' + fmt(t);
   if (ph && fr) { const ra = Number(fr.dataset.a), rb = Number(fr.dataset.b); ph.style.left = 'calc(' + Math.max(0, Math.min(1, (t - ra) / ((rb - ra) || 1))) + ' * (100% - 12px))'; }
-  annOrdered().forEach(a => annDraw(g, a, t, R, phase, st.on && (a === st.sel || (st.pair && a.id === st.pair))));
+  annLive = true; annOrdered().forEach(a => annDraw(g, a, t, R, phase, st.on && (a === st.sel || (st.pair && a.id === st.pair)))); annLive = false;
+  if (annWork()) annOrdered().forEach(a => annDelayPill(g, a, t, R));
   if (typeof svDraw === 'function') { svDraw(g, R, t); svUi(); }
   if (st.on && st.tool === 'zone' && st.zpts && st.zpts.length) annZonePreview(g, st.zpts, R);
   if (annHold && v.paused) {
@@ -450,7 +465,7 @@ const annRowG = (label, sub, inner) => `<div class="ann-r"><div class="ann-lb">$
 function annDelayRow(st, sel) {
   const t = sel ? sel.type : st.tool; if (t === 'joueur' || t === 'espace') return '';
   const cur = sel ? (sel.dl || 0) : st.dl;
-  return annRowG('Apparaît', 'après l’arrêt sur image', ANN_DL.map(([k, n]) => b2('dl', k, n, Math.abs(cur - k) < .01)).join(''));
+  return annRowG('Apparaît après', 'son début · 👁 Aperçu pour voir', ANN_DL.map(([k, n]) => b2('dl', k, n, Math.abs(cur - k) < .01)).join(''));
 }
 const b2 = (attr, val, txt, on) => `<button class="btn small ${on ? 'primary' : ''}" type="button" data-ann="${attr}:${val}">${txt}</button>`;
 function annKcRow(st, sel) {
@@ -499,7 +514,7 @@ function annToolHint(st, sel) {
 }
 function annCtlHtml() {
   const v = V();
-  return `<div class="fr-ctl"><button class="btn small" type="button" data-act="seek" data-d="-1" aria-label="Reculer d’une seconde">−1 s</button><button class="btn small" type="button" data-act="frame" data-d="-1" aria-label="Image précédente">−1 img</button><button class="btn primary frplay" type="button" data-act="play" aria-label="Lecture ou pause">${v.paused ? '▶ Lecture' : '⏸ Pause'}</button><button class="btn small" type="button" data-act="frame" data-d="1" aria-label="Image suivante">+1 img</button><button class="btn small" type="button" data-act="seek" data-d="1" aria-label="Avancer d’une seconde">+1 s</button><span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${A().undo.length ? '' : 'disabled'} aria-label="Annuler la dernière action">↶ Annuler</button></div>`;
+  return `<div class="fr-ctl"><button class="btn small" type="button" data-act="seek" data-d="-1" aria-label="Reculer d’une seconde">−1 s</button><button class="btn small" type="button" data-act="frame" data-d="-1" aria-label="Image précédente">−1 img</button><button class="btn primary frplay" type="button" data-act="play" aria-label="Lecture ou pause">${v.paused ? '▶ Lecture' : '⏸ Pause'}</button><button class="btn small" type="button" data-act="frame" data-d="1" aria-label="Image suivante">+1 img</button><button class="btn small" type="button" data-act="seek" data-d="1" aria-label="Avancer d’une seconde">+1 s</button><span class="grow"></span><button class="btn small" type="button" data-ann="preview:1" aria-label="Aperçu comme en lecture">👁 Aperçu</button><button class="btn" type="button" data-ann="undo:1" ${A().undo.length ? '' : 'disabled'} aria-label="Annuler la dernière action">↶ Annuler</button></div>`;
 }
 function annFriseHtml(list, sel) {
   if (!list.length) return '';
@@ -606,6 +621,12 @@ document.addEventListener('click', e => {
   else if (k === 'end' && st.sel) {
     annPush(); if (val === '1') { if (!st.sel.b) st.sel.b = JSON.parse(JSON.stringify(st.sel.a)); toast('Déplace le dessin à sa position de fin (la vidéo doit être plus loin dans le temps).', 3500); }
     else delete st.sel.b; annSave();
+  }
+  else if (k === 'preview') {
+    const L = annList(), v = V(), t = v.currentTime || 0; let a = st.sel; if (!a) a = L.slice().sort((x, y) => Math.abs(x.t0 - t) - Math.abs(y.t0 - t))[0];
+    if (!a) { toast('Aucun dessin à prévisualiser.', 2500); return; }
+    annFired.clear(); annHold = null; annPrev = { end: a.t1 + .5 }; v.currentTime = Math.max(0, a.t0 - 1.2); v.play().catch(() => { annPrev = null; });
+    toast('Aperçu : ça se joue comme en lecture. Touche Pause pour reprendre la main.', 3000);
   }
   else if (k === 'dl') { st.dl = Number(val); if (st.sel && st.sel.type !== 'joueur' && st.sel.type !== 'espace') { annPush(); if (st.dl) st.sel.dl = st.dl; else delete st.sel.dl; annSave(); } }
   else if (k === 'kc') { st.kc = val === '1'; if (st.sel && ANN_KC[st.sel.type]) { annPush(); if (st.kc) delete st.sel.kc; else st.sel.kc = 0; annSave(); } }
@@ -806,6 +827,7 @@ function annInit() {
   requestAnimationFrame(annFrame);
 }
 document.addEventListener('DOMContentLoaded', annInit);
+document.addEventListener('DOMContentLoaded', () => V().addEventListener('pause', () => { if (annPrev && !annHold) annPrev = null; })); /* l'utilisateur met en pause : fin de l'aperçu */
 document.addEventListener('keydown', e => {
   if (!(S.ann && S.ann.on)) return;
   if (e.key === 'Escape') annSet(false);
