@@ -47,8 +47,11 @@ function annFreezeTick(v, cv) {
   for (const a of annList()) {
     if (!a.freeze || annFired.has(a.id)) continue;
     if (last < a.t0 && t >= a.t0) {
-      annFired.add(a.id); v.pause(); v.currentTime = a.t0 + .02;
-      annHold = { id: a.id, vt: a.t0 + .02, st: performance.now(), until: (a.freeze === 'manual' && !S.exporting) ? 0 : performance.now() + (a.freeze === 'manual' ? 3 : Number(a.freeze)) * 1000 };
+      /* tous les dessins posés au même instant partagent le même arrêt : c'est le plus long qui s'applique (« Jusqu'à Lecture » l'emporte) */
+      const grp = annList().filter(x => x.freeze && Math.abs(x.t0 - a.t0) < .06); grp.forEach(x => annFired.add(x.id));
+      const man = grp.some(x => x.freeze === 'manual'), secs = Math.max(...grp.map(x => x.freeze === 'manual' ? 3 : Number(x.freeze)));
+      v.pause(); v.currentTime = a.t0 + .02;
+      annHold = { id: a.id, vt: a.t0 + .02, st: performance.now(), until: (man && !S.exporting) ? 0 : performance.now() + secs * 1000 };
       break;
     }
   }
