@@ -86,7 +86,22 @@ function linkProbe(id, key) {
     const hevc = v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') ? 'oui' : 'non', h264 = v.canPlayType('video/mp4; codecs="avc1.640028"') ? 'oui' : 'non';
     const tm = setTimeout(() => fin(false, '✗ <b>Test de lecture : pas de réponse en 20 s</b> (réseau lent ou bloqué). Lecture H.264 : ' + h264 + ' · H.265 : ' + hevc + '.'), 20000);
     v.addEventListener('loadedmetadata', () => fin(true, '✓ <b>Test de lecture réussi</b> : ' + v.videoWidth + '×' + v.videoHeight + ', ' + Math.round(v.duration) + ' s. Appuie sur « Lire cette vidéo ».'));
-    v.addEventListener('error', () => { const c = v.error ? v.error.code : 0; fin(false, '✗ <b>Test de lecture refusé</b> : code ' + c + ' — ' + (LINK_MEDIA_ERR[c] || 'inconnu') + '.<br><span class="muted">Cet appareil lit le H.264 : ' + h264 + ' · le H.265 (HEVC) : ' + hevc + '.</span>'); });
+    v.addEventListener('error', async () => {
+      const c = v.error ? v.error.code : 0, base = '✗ <b>Test de lecture refusé</b> : code ' + c + ' — ' + (LINK_MEDIA_ERR[c] || 'inconnu') + '.<br><span class="muted">Cet appareil lit le H.264 : ' + h264 + ' · le H.265 (HEVC) : ' + hevc + '.</span>';
+      let more = '';
+      try { /* on redemande les 1ers octets pour lire la vraie réponse de Google */
+        const r = await fetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(key), { headers: { Range: 'bytes=0-1023' } });
+        if (r.ok) { const ct = r.headers.get('content-type') || '?'; more = '<br>Google répond <b>' + r.status + '</b> (type : ' + esc(ct) + ') : l’accès marche, donc le blocage vient du lecteur vidéo de l’appareil ou du format.'; }
+        else {
+          const j = await r.json().catch(() => ({})), e = j.error || {}, why = ((e.errors && e.errors[0] && e.errors[0].reason) || '') + ' ' + (e.status || '') + ' ' + (e.message || '');
+          if (/downloadQuotaExceeded|quota|rateLimit|userRateLimit|dailyLimit/i.test(why)) more = '<br>🔴 <b>Google a bloqué ce fichier : trop de lectures en peu de temps</b> (limite par fichier, ~24 h). Ce n’est pas ta clé. Solutions : attendre demain, ou faire une <b>copie du fichier</b> dans Drive (clic droit › Créer une copie), la partager et coller le nouveau lien.';
+          else if (/cannotDownloadFile|download.*restrict|copyRequiresWriterPermission/i.test(why)) more = '<br>🔴 <b>Le propriétaire a interdit le téléchargement</b> pour ce fichier (Partager › roue dentée › cocher « Les lecteurs peuvent télécharger »).';
+          else if (/referer|referrer/i.test(why)) more = '<br>🔴 <b>La clé refuse l’adresse de l’app</b> pour la lecture : ajoute <b>' + esc(location.origin) + '/*</b> dans les restrictions de la clé.';
+          else more = '<br>🔴 Google répond <b>' + r.status + '</b> : ' + esc((e.message || why).trim().slice(0, 200));
+        }
+      } catch (err) { more = '<br>(Je n’ai pas pu lire la réponse détaillée de Google depuis le navigateur.)'; }
+      fin(false, base + more);
+    });
     v.src = 'https://www.googleapis.com/drive/v3/files/' + id + '?alt=media&key=' + encodeURIComponent(key); v.load();
   });
 }
