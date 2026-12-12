@@ -22,7 +22,7 @@ let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = n
 /* un dessin posé au même instant qu'un arrêt sur image rejoint cet arrêt (il disparaît avec lui) ; retourne true si c'est le cas */
 function annJoin(a) {
   if (a.freeze || a.type === 'joueur' || a.type === 'espace' || a.type === 'focus') return false;
-  const o = annList().find(x => x.freeze && x.id !== a.id && !x.follow && Math.abs(x.t0 - a.t0) < .15); if (!o) return false;
+  const o = annList().find(x => x.freeze && x.id !== a.id && !x.follow && Math.abs(x.t0 - a.t0) < .3); if (!o) return false;
   a.freeze = o.freeze; return true;
 }
 /* fin d'un arrêt sur image : on garde sa durée réelle, pour que le délai « Apparaît après » des dessins sans arrêt propre continue de compter */
@@ -54,10 +54,11 @@ function annFreezeTick(v, cv) {
     if (!a.freeze || annFired.has(a.id)) continue;
     if (last < a.t0 && t >= a.t0) {
       /* tous les dessins posés au même instant partagent le même arrêt : c'est le plus long qui s'applique (« Jusqu'à Lecture » l'emporte) */
-      const grp = annList().filter(x => x.freeze && Math.abs(x.t0 - a.t0) < .06); grp.forEach(x => annFired.add(x.id));
+      const grp = annList().filter(x => x.freeze && !x.follow && x.t0 >= a.t0 - .06 && x.t0 < a.t0 + .3); grp.forEach(x => annFired.add(x.id));
       const man = grp.some(x => x.freeze === 'manual'), secs = Math.max(...grp.map(x => x.freeze === 'manual' ? 3 : Number(x.freeze)));
-      v.pause(); v.currentTime = a.t0 + .02;
-      annHold = { id: a.id, vt: a.t0 + .02, st: performance.now(), until: (man && !S.exporting) ? 0 : performance.now() + secs * 1000 };
+      const vt = Math.max(...grp.map(x => x.t0)) + .02; /* on s'arrête une image après le dernier dessin du groupe : ils sont tous là */
+      v.pause(); v.currentTime = vt;
+      annHold = { id: a.id, g: grp.map(x => x.id), vt, st: performance.now(), until: (man && !S.exporting) ? 0 : performance.now() + secs * 1000 };
       break;
     }
   }
@@ -189,7 +190,7 @@ function annLabelHit(cx, cy) {
 /* le dessin est-il à afficher à l'instant t ? (durée + règle de l'arrêt sur image) */
 function annOn(a, t) {
   if (t < a.t0 || t > a.t1) return false;
-  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !annWork() && !(annHold && annHold.id === a.id) && !(V().paused && Math.abs(t - a.t0) < .12)) return false;
+  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !annWork() && !(annHold && (annHold.id === a.id || (annHold.g && annHold.g.includes(a.id)))) && !(V().paused && Math.abs(t - a.t0) < .12)) return false;
   return true;
 }
 /* apparition progressive : 0 = pas encore là, 1 = là (entre les deux : fondu). Pendant un arrêt sur image on compte en temps réel, en lecture en temps de vidéo ; en pause simple, tout est visible */
