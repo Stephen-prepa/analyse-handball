@@ -18,7 +18,7 @@ const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessi
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
-let annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
+let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null;
 function annScrubTo(x) {
   const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
   v.pause(); annHold = null; v.currentTime = Math.max(0, Math.min(v.duration || 1e9, s.ra + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (s.rb - s.ra)));
@@ -440,7 +440,7 @@ function renderAnnTools() {
     ${annFollowRow(st, sel)}
     ${annToolHint(st, sel)}
     ${svTop ? '' : sv}
-    <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn" type="button" data-ann="label:1">Texte</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
+    <div class="ann-row">${sel ? `<span class="ann-l">Sélection</span>${sel.type === 'joueur' ? '<button class="btn" type="button" data-ann="delkf:1">Supprimer cette position</button>' : sel.type === 'espace' ? '' : `<button class="btn" type="button" data-ann="end:1">↝ Position de fin ici</button>${sel.b ? '<button class="btn" type="button" data-ann="end:0">Supprimer le mouvement</button>' : ''}<button class="btn" type="button" data-ann="dup:1">⧉ Dupliquer plus tard</button>`}<button class="btn ${sel.type === 'bandeau' || sel.type === 'soustitre' ? 'primary' : ''}" type="button" data-ann="label:1">${sel.type === 'bandeau' || sel.type === 'soustitre' ? '✏️ Modifier le texte' : 'Texte'}</button><button class="btn danger" type="button" data-ann="del:1">🗑 ${sel.type === 'joueur' ? 'Supprimer le joueur' : sel.type === 'espace' ? 'Supprimer l’espace' : 'Supprimer le dessin'}</button>` : '<span class="muted" style="font-size:13px">Touche un dessin pour le déplacer ou le modifier.</span>'}
       <span class="grow"></span><button class="btn" type="button" data-ann="undo:1" ${st.undo.length ? '' : 'disabled'} aria-label="Annuler">↶ Annuler</button><button class="btn" type="button" data-ann="png:1">Image PNG</button><button class="btn primary" type="button" data-ann="off:1">Terminer</button></div>
     ${annCtlHtml()}${annFriseHtml(list, sel)}`;
   if (typeof svReveal === 'function') svReveal();
@@ -614,8 +614,7 @@ document.addEventListener('click', e => {
   else if (k === 'zundo') { if (st.zpts) st.zpts.pop(); }
   else if (k === 'zcancel') st.zpts = null;
   else if (k === 'persp') { st.persp = Number(val); st.perspAuto = false; if (st.sel && ANN_FLOOR[st.sel.type]) { annPush(); st.sel.k = st.persp; annSave(); } }
-  else if (k === 'label' && st.sel && st.sel.type === 'bandeau') { const ti = prompt('Titre du bandeau :', st.sel.label || ''); if (ti !== null && ti.trim()) { const su = prompt('Sous-titre (vide = aucun) :', st.sel.sub || ''); annPush(); st.sel.label = ti.trim(); if (su !== null) st.sel.sub = su.trim(); annSave(); } }
-  else if (k === 'label' && st.sel) { const s = prompt('Texte affiché avec le dessin (vide = aucun) :', st.sel.label || ''); if (s !== null) { annPush(); st.sel.label = s.trim(); annSave(); } }
+  else if (k === 'label' && st.sel) annEditText(st.sel);
   renderAnnTools();
 });
 
@@ -658,12 +657,38 @@ function annPlayerTap(st, p, t) {
 /* bandeau : on touche la vidéo à l'endroit voulu, puis on tape le titre et (facultatif) le sous-titre */
 function annAddBandeau(p, t) {
   const st = A(), sub = st.tool === 'soustitre';
-  const ti = prompt(sub ? 'Texte du sous-titre (il se coupe tout seul en lignes) :' : 'Titre du bandeau (ex. La 3:3 sort sur le porteur) :', ''); if (ti === null || !ti.trim()) return;
-  const su = sub ? '' : prompt('Sous-titre (facultatif, en couleur) :', '');
-  annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: sub ? 'soustitre' : 'bandeau', col: st.col, anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), label: ti.trim(), a: { x: p.x, y: p.y }, freeze: 0 };
-  if (!sub) a.sub = (su || '').trim(); if (st.dl) a.dl = st.dl; if (st.sz && st.sz !== 1) a.sz = st.sz;
-  S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast((sub ? 'Sous-titre posé' : 'Bandeau posé') + '. Glisse-le pour le déplacer ; « Texte » pour le modifier.', 3500);
+  annTextDlg({ title: sub ? 'Nouveau sous-titre' : 'Nouveau bandeau', sub: !sub, text: '', subText: '', hint: sub ? 'Le texte se coupe tout seul en lignes.' : 'Ex. : La 3:3 sort sur le porteur', ok: 'Poser' }, (ti, su) => {
+    if (!ti) return;
+    annPush(); const a = { id: uid(), sid: (annSeqAt(t) || {}).id || null, type: sub ? 'soustitre' : 'bandeau', col: st.col, anim: 'fixe', t0: t, t1: Math.min(t + Math.max(st.dur, 4), V().duration || t + 4), label: ti, a: { x: p.x, y: p.y }, freeze: 0 };
+    if (!sub) a.sub = su || ''; if (st.dl) a.dl = st.dl; if (st.sz && st.sz !== 1) a.sz = st.sz;
+    S.m.ann = annList().concat([a]); st.sel = a; annFired.add(a.id); annSave(); renderAnnTools(); toast((sub ? 'Sous-titre posé' : 'Bandeau posé') + '. Glisse-le pour le déplacer ; double-touche-le pour changer le texte.', 4000);
+  });
 }
+/* fenêtre de saisie du texte (création et modification) : remplace les petites fenêtres du navigateur, peu fiables sur tablette */
+let annTxtCb = null;
+function annTextDlg(o, cb) {
+  annTxtCb = cb;
+  openDlg(`<h2>${esc(o.title)}</h2>
+    <div class="list-row" style="flex-direction:column;align-items:stretch;gap:4px"><label for="at-t">${o.sub ? 'Titre' : 'Texte'}</label><textarea id="at-t" rows="${o.sub ? 2 : 3}" style="min-height:70px;padding:8px 10px;width:100%" autocapitalize="sentences" placeholder="Texte affiché sur la vidéo">${esc(o.text || '')}</textarea></div>
+    ${o.sub ? `<div class="list-row" style="flex-direction:column;align-items:stretch;gap:4px"><label for="at-s">Sous-titre <span class="muted">(facultatif, en couleur)</span></label><input id="at-s" type="text" value="${esc(o.subText || '')}"></div>` : ''}
+    ${o.hint ? `<p class="hint">${esc(o.hint)}</p>` : ''}
+    <div class="btnrow"><button class="btn primary" type="button" data-at="ok">${esc(o.ok || 'Enregistrer')}</button><button class="btn" type="button" data-at="no">Annuler</button></div>`);
+  setTimeout(() => { const i = document.getElementById('at-t'); if (i) { i.focus(); i.select(); } }, 60);
+}
+function annEditText(a) {
+  const isB = a.type === 'bandeau', isS = a.type === 'soustitre';
+  annTextDlg({ title: isB ? 'Modifier le bandeau' : isS ? 'Modifier le sous-titre' : 'Texte du dessin', sub: isB, text: a.label || '', subText: a.sub || '', hint: isB || isS ? '' : 'Laisse vide pour ne plus afficher de texte.', ok: 'Enregistrer' }, (ti, su) => {
+    if (isB || isS) { if (!ti) { toast('Le texte ne peut pas être vide. Pour l’enlever, supprime le dessin.', 3500); return false; } }
+    annPush(); a.label = ti; if (isB) a.sub = su || ''; annSave(); renderAnnTools();
+  });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-at]'); if (!b) return;
+  const cb = annTxtCb; if (b.dataset.at === 'no' || !cb) { annTxtCb = null; closeDlg(); return; }
+  const ti = (document.getElementById('at-t') || {}).value || '', su = (document.getElementById('at-s') || {}).value || '';
+  const r = cb(ti.replace(/\s*\n\s*/g, ' ').trim(), su.trim()); if (r !== false) { annTxtCb = null; closeDlg(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target && e.target.id === 'at-t') { e.preventDefault(); const b = document.querySelector('[data-at="ok"]'); if (b) b.click(); } });
 /* zone : on pose 3 à 6 coins au sol ; le 1er (bleu) ou « Fermer » termine */
 function annZoneTap(st, p, t, R) {
   const z = st.zpts, asp = R.h / R.w;
@@ -701,7 +726,7 @@ function annInit() {
       if (hz && Math.hypot(annPos(cv, e).x - hz.x, annPos(cv, e).y - hz.y) < 24) { annMove = { snap: JSON.stringify(annList()), a: sl, size: { cx: hz.cx, cy: hz.cy, d0: Math.max(8, Math.hypot(hz.x - hz.cx, hz.y - hz.cy)), a0: JSON.parse(JSON.stringify(sl.a)), b0: sl.b ? JSON.parse(JSON.stringify(sl.b)) : null, pts0: sl.pts ? JSON.parse(JSON.stringify(sl.pts)) : null } }; return; }
     }
     const lh = annLabelHit(e.clientX, e.clientY);
-    if (lh && (lh.type === 'bandeau' || lh.type === 'soustitre')) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, p0: p, o: JSON.parse(JSON.stringify(lh.a)), toEnd: false }; renderAnnTools(); return; }
+    if (lh && (lh.type === 'bandeau' || lh.type === 'soustitre')) { const nw = Date.now(); if (annLastTap && annLastTap.id === lh.id && nw - annLastTap.t < 450) { annLastTap = null; st.sel = lh; renderAnnTools(); annEditText(lh); return; } annLastTap = { id: lh.id, t: nw }; st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, p0: p, o: JSON.parse(JSON.stringify(lh.a)), toEnd: false }; renderAnnTools(); return; }
     if (lh) { st.sel = lh; annMove = { snap: JSON.stringify(annList()), a: lh, label: true, p0: p, o: Object.assign({ x: 0, y: 0 }, lh.lo) }; renderAnnTools(); return; }
     const h = annHit(p, t);
     if (h && h.type === 'joueur') { annPlayerGrab(st, h, p, t); renderAnnTools(); return; }
