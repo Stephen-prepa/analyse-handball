@@ -22,7 +22,7 @@ let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = n
 /* fin d'un arrêt sur image : on garde sa durée réelle, pour que le délai « Apparaît après » des dessins sans arrêt propre continue de compter */
 function annHoldEnd() { if (annHold) annBank = { vt: annHold.vt, secs: (performance.now() - annHold.st) / 1000 }; annHold = null; }
 /* « travail » = mode annotation + vidéo en pause (tout est montré) ; pendant un aperçu on voit les dessins comme en lecture */
-const annWork = () => A().on && V().paused && !annPrev;
+const annWork = () => A().on && V().paused && !annPrev && !annHold; /* pendant un arrêt sur image en cours, même en mode annotation : le vrai timing */
 function annScrubTo(x) {
   const s = annScrub; if (!s) return; const r = s.el.getBoundingClientRect(), v = V(); if (!r.width) return;
   v.pause(); annHold = null; v.currentTime = Math.max(0, Math.min(v.duration || 1e9, s.ra + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (s.rb - s.ra)));
@@ -835,6 +835,7 @@ function annInit() {
   requestAnimationFrame(annFrame);
 }
 document.addEventListener('DOMContentLoaded', annInit);
+document.addEventListener('DOMContentLoaded', () => V().addEventListener('seeking', () => { if (annHold && Math.abs(V().currentTime - annHold.vt) > .15) annHold = null; })); /* l'utilisateur se déplace : l'arrêt sur image est terminé */
 document.addEventListener('DOMContentLoaded', () => V().addEventListener('pause', () => { if (annPrev && !annHold) annPrev = null; })); /* l'utilisateur met en pause : fin de l'aperçu */
 document.addEventListener('keydown', e => {
   if (!(S.ann && S.ann.on)) return;
