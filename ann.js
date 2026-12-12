@@ -18,7 +18,9 @@ const ANN_KC = { pilier: 1, zone: 1, circle: 1, spot: 1, faisceau: 1 }; /* dessi
 const annCurved = a => a.type === 'arrow' || a.type === 'line' || a.type === 'ribbon';
 const ANN_ANIM = { fixe: 'Fixe', tourne: 'Tourne', clignote: 'Clignote', pulse: 'Pulse', trace: 'Se dessine' };
 const A = () => (S.ann = S.ann || { on: false, tool: 'circle', col: ANN_COLS[0], anim: 'fixe', dur: 4, freeze: 'manual', persp: .6, kc: true, dl: 0, colAuto: true, zpts: null, undo: [], sel: null, follow: null, pair: null });
-let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null, annPrev = null, annLive = false;
+let annLastTap = null, annDrag = null, annMove = null, annFr = null, annLast = null, annHold = null, annScrub = null, annPrev = null, annLive = false, annBank = null;
+/* fin d'un arrêt sur image : on garde sa durée réelle, pour que le délai « Apparaît après » des dessins sans arrêt propre continue de compter */
+function annHoldEnd() { if (annHold) annBank = { vt: annHold.vt, secs: (performance.now() - annHold.st) / 1000 }; annHold = null; }
 /* « travail » = mode annotation + vidéo en pause (tout est montré) ; pendant un aperçu on voit les dessins comme en lecture */
 const annWork = () => A().on && V().paused && !annPrev;
 function annScrubTo(x) {
@@ -38,15 +40,15 @@ function annFreezeTick(v, cv) {
   if (S.exporting && S.exportClean) { annLast = v.currentTime; annHold = null; return; } /* export « sans annotation » : aucun arrêt sur image */
   const t = v.currentTime, last = annLast; annLast = t;
   if (annPrev && !v.paused && t > annPrev.end) { v.pause(); annPrev = null; return; } /* fin de l'aperçu */
-  if (!v.paused) annHold = null;
+  if (!v.paused) annHoldEnd();
   for (const id of [...annFired]) { const a = annList().find(x => x.id === id); if (!a || t < a.t0 - .05) annFired.delete(id); }
-  if (v.paused) { if (annHold && annHold.until && performance.now() >= annHold.until) { annHold = null; v.play().catch(() => {}); } return; }
+  if (v.paused) { if (annHold && annHold.until && performance.now() >= annHold.until) { annHoldEnd(); v.play().catch(() => {}); } return; }
   if (v.seeking || last === null || t < last || t - last > (S.exporting ? 5 : 1)) return;
   for (const a of annList()) {
     if (!a.freeze || annFired.has(a.id)) continue;
     if (last < a.t0 && t >= a.t0) {
       annFired.add(a.id); v.pause(); v.currentTime = a.t0 + .02;
-      annHold = { id: a.id, st: performance.now(), until: (a.freeze === 'manual' && !S.exporting) ? 0 : performance.now() + (a.freeze === 'manual' ? 3 : Number(a.freeze)) * 1000 };
+      annHold = { id: a.id, vt: a.t0 + .02, st: performance.now(), until: (a.freeze === 'manual' && !S.exporting) ? 0 : performance.now() + (a.freeze === 'manual' ? 3 : Number(a.freeze)) * 1000 };
       break;
     }
   }
@@ -186,7 +188,10 @@ function annDelay(a, t) {
   const d = a.dl || 0; if (!d || a.type === 'joueur' || a.type === 'espace') return 1;
   const v = V(); if (annWork()) return 1;
   let since;
-  if (!v.paused) since = t - a.t0; else if (annHold && a.freeze) since = (performance.now() - (annHold.st || 0)) / 1000; else return 1;
+  const bank = (annBank && t >= annBank.vt - .05 && a.t0 <= annBank.vt + .05) ? annBank.secs : 0; /* temps déjà passé à l'arrêt sur image */
+  if (!v.paused) since = t - a.t0 + bank;
+  else if (annHold && a.t0 <= annHold.vt + .05) since = (t - a.t0) + (performance.now() - (annHold.st || 0)) / 1000; /* à l'arrêt : le délai compte avec le décompte de l'arrêt */
+  else return 1;
   return Math.max(0, Math.min(1, (since - d) / .25));
 }
 /* pilier : colonne translucide + anneau au pied (r = demi-largeur) */
@@ -625,7 +630,7 @@ document.addEventListener('click', e => {
   else if (k === 'preview') {
     const L = annList(), v = V(), t = v.currentTime || 0; let a = st.sel; if (!a) a = L.slice().sort((x, y) => Math.abs(x.t0 - t) - Math.abs(y.t0 - t))[0];
     if (!a) { toast('Aucun dessin à prévisualiser.', 2500); return; }
-    annFired.clear(); annHold = null; annPrev = { end: a.t1 + .5 }; v.currentTime = Math.max(0, a.t0 - 1.2); v.play().catch(() => { annPrev = null; });
+    annFired.clear(); annHold = null; annBank = null; annPrev = { end: a.t1 + .5 }; v.currentTime = Math.max(0, a.t0 - 1.2); v.play().catch(() => { annPrev = null; });
     toast('Aperçu : ça se joue comme en lecture. Touche Pause pour reprendre la main.', 3000);
   }
   else if (k === 'dl') { st.dl = Number(val); if (st.sel && st.sel.type !== 'joueur' && st.sel.type !== 'espace') { annPush(); if (st.dl) st.sel.dl = st.dl; else delete st.sel.dl; annSave(); } }
