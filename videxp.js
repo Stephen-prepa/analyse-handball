@@ -32,7 +32,7 @@ function vxExp(p) {
   const w = vxWin(p), cap = V().duration || Infinity; let a = w.a, b = w.b;
   annList().forEach(x => {
     if (x.type === 'joueur' || x.type === 'espace' || !annOwns(p, x)) return;
-    const shows = (x.freeze && !x.follow) ? 0 : Math.max(0, x.t1 - x.t0); /* temps pendant lequel le dessin reste affiché en lecture (un arrêt sur image n'existe que pendant l'arrêt) */
+    const shows = Math.max(0, x.t1 - x.t0); /* temps pendant lequel le dessin reste affiché en lecture */
     if (x.t0 < w.a + .3 && x.t0 >= w.a - 4) a = Math.min(a, Math.max(0, x.t0 - .3));
     if (x.t0 > w.b - .3 && x.t0 <= w.b + 4) b = Math.max(b, x.t0 + .1 + Math.min(shows, 4));
     else if (x.t0 <= w.b && shows) b = Math.max(b, Math.min(x.t0 + shows, w.b + 4));
@@ -71,7 +71,10 @@ function vxPlan(list, mode, ver) {
   return jobs;
 }
 /* temps des arrêts sur image tenus dans la version annotée (ils s'ajoutent à la durée de la séquence ; « jusqu'à Lecture » = 3 s) */
-const vxHolds = p => { const w = vxExp(p); return annList().reduce((s, a) => s + (a.freeze && a.t0 >= w.a && a.t0 <= w.b ? (a.freeze === 'manual' ? 3 : Number(a.freeze) || 0) : 0), 0); };
+const vxHolds = p => { /* un arrêt par groupe de dessins posés à moins de 0,3 s : c'est le plus long qui compte (comme à la lecture) */
+  const w = vxExp(p), L = annList().filter(a => a.freeze && !a.follow && a.t0 >= w.a && a.t0 <= w.b).sort((x, y) => x.t0 - y.t0); let tot = 0, i = 0;
+  while (i < L.length) { let mx = 0, t0 = L[i].t0; while (i < L.length && L[i].t0 < t0 + .3) { mx = Math.max(mx, L[i].freeze === 'manual' ? 3 : Number(L[i].freeze) || 0); i++; } tot += mx; }
+  return tot; };
 /* durée d'un fichier : celle des séquences ; pour une estimation (est), on ajoute les titres d'un montage et les arrêts sur image */
 const vxJobSecs = (j, est, montage) => j.seqs.reduce((s, p) => s + vxSpan(p, j.clean) + (est && !j.clean ? vxHolds(p) : 0), 0) + (est && montage ? j.seqs.length * VX_CARD : 0);
 /* « les deux » ne fait qu'un fichier quand il n'y a rien à dessiner : on le dit */

@@ -190,7 +190,7 @@ function annLabelHit(cx, cy) {
 /* le dessin est-il à afficher à l'instant t ? (durée + règle de l'arrêt sur image) */
 function annOn(a, t) {
   if (t < a.t0 || t > a.t1) return false;
-  if (a.freeze && !a.follow && a.type !== 'joueur' && a.type !== 'espace' && !annWork() && !(annHold && (annHold.id === a.id || (annHold.g && annHold.g.includes(a.id)))) && !(V().paused && Math.abs(t - a.t0) < .12)) return false;
+  /* un dessin vit de t0 à t1 (la barre de la frise), arrêt sur image ou non : il disparaît (en fondu) quand la tête de lecture dépasse la fin de sa barre */
   return true;
 }
 /* apparition progressive : 0 = pas encore là, 1 = là (entre les deux : fondu). Pendant un arrêt sur image on compte en temps réel, en lecture en temps de vidéo ; en pause simple, tout est visible */
@@ -334,7 +334,7 @@ function annDraw(g, a, t, R, phase, selected) {
   let dk = annDelay(a, t); if (dk <= 0) return;
   if (annLive && a.dl && annWork() && a.type !== 'joueur' && a.type !== 'espace') dk *= .45; /* travail : estompé = « pas encore là en lecture » */
   annKT = annKt(a, t);
-  const fade = ((a.type === 'faisceau' || a.freeze || ((a.type === 'bandeau' || a.type === 'soustitre') && V().paused) || annWork()) ? 1 : Math.min(1, (t - a.t0) / .25, (a.t1 - t) / .25)) * dk, loc = (t - a.t0) + phase;
+  const noF = annWork() || ((a.type === 'bandeau' || a.type === 'soustitre') && V().paused), fade = (noF ? 1 : Math.min((a.type === 'faisceau' || a.freeze) ? 1 : (t - a.t0) / .25, (a.t1 - t) / .25, 1)) * dk, loc = (t - a.t0) + phase;
   let al = fade;
   if (a.anim === 'clignote') al *= Math.sin(loc * Math.PI * 4) > 0 ? 1 : .15;
   if (a.type === 'joueur') { annDrawPlayer(g, a, t, R, a.anim === 'clignote' ? al : fade, selected, phase, selected && A().on); return; }
@@ -464,7 +464,7 @@ function renderAnnTools() {
     </div></div>
     <div class="ann-grp"><div class="ann-gh"><i>2</i>Le temps</div><div class="ann-gb">
       ${annDelayRow(st, sel)}
-      ${annRowG('Reste', 'durée affichée', [2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join(''))}
+      ${annRowG('Reste', 'ou tire la barre de la frise', [2, 4, 6].map(d => b('dur', d, d + ' s', st.dur === d)).join(''))}
       ${annRowG('Arrêt sur image', '', Object.keys(FRZ).map(k => b('frz', k, FRZ[k], String(sel ? (sel.freeze || 0) : (st.freeze || 0)) === k)).join(''))}
     </div></div>
     ${annFollowRow(st, sel)}
@@ -501,7 +501,7 @@ function annFollowRow(st, sel) {
   if (plain && fl.length) h += `<div class="ann-row"><span class="ann-l">🔗 Suit le joueur</span>${[['', 'Rien (fixe)', !sel.follow], ...fl.map(x => [x.id, annName(x), sel.follow === x.id])].map(c => `<button class="btn small ${c[2] ? 'primary' : ''}" type="button" data-ann="follow:${c[0]}">${esc(c[1])}</button>`).join('')}</div>`;
   if (sel && annCurved(sel)) h += `<div class="ann-row ann-hint"><span>↝ Tire le <b>point blanc</b> au milieu pour courber ${sel.type === 'line' ? 'le trait' : 'la flèche'}.</span><span class="grow"></span>${sel.cv ? '<button class="btn small" type="button" data-ann="cv0:1">Redresser</button>' : ''}</div>`;
   if (sel && sel.label && sel.type !== 'soustitre' && sel.type !== 'bandeau') h += `<div class="ann-row ann-hint"><span>✍ Glisse le texte sur la vidéo pour le déplacer.</span><span class="grow"></span>${sel.lo ? '<button class="btn small" type="button" data-ann="lo0:1">Texte à sa place</button>' : ''}</div>`;
-  if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} disparaît quand la vidéo reprend. Pour qu’il continue, pose-le sur un joueur ou un espace (il le suit), ou choisis « Suit ».</span></div>`;
+  if (frz && !(sel && sel.follow)) h += `<div class="ann-row ann-hint"><span>⏸ ${sel ? 'Ce dessin' : 'Un dessin avec arrêt sur image'} reste affiché jusqu’à la fin de sa barre dans la frise (tire son bord droit pour régler), puis disparaît en fondu.</span></div>`;
   return h;
 }
 function annToolHint(st, sel) {
@@ -827,8 +827,8 @@ function annInit() {
     if (!annFr) return; const f = annFr, dt = (e.clientX - f.x0) / f.W * f.span; if (Math.abs(e.clientX - f.x0) > 3) f.moved = true; if (!f.moved) return;
     const dur = V().duration || f.rb;
     if (f.h === 'm') { const len = f.t1 - f.t0; f.a.t0 = Math.max(0, Math.min(dur - len, f.t0 + dt)); f.a.t1 = f.a.t0 + len; if (f.kf0) f.a.kf = f.kf0.map(k => ({ t: k.t + (f.a.t0 - f.t0), x: k.x, y: k.y })); if (f.trk0) { const sh = f.a.t0 - f.t0; f.a.trk = { r: f.trk0.r.map(r => [r[0] + sh, r[1] + sh]), fx: f.trk0.fx.map(x => x + sh) }; } }
-    else if (f.h === 'l') f.a.t0 = Math.max(0, Math.min(f.t1 - .5, f.t0 + dt));
-    else f.a.t1 = Math.min(dur, Math.max(f.t0 + .5, f.t1 + dt));
+    else if (f.h === 'l') f.a.t0 = Math.max(0, Math.min(f.t1 - .1, f.t0 + dt));
+    else f.a.t1 = Math.min(dur, Math.max(f.t0 + .1, f.t1 + dt));
     const pc = x => ((x - f.ra) / f.span * 100); f.bar.style.left = pc(f.a.t0) + '%'; f.bar.style.width = Math.max(1.5, pc(f.a.t1) - pc(f.a.t0)) + '%';
   });
   const frUp = () => {
