@@ -99,6 +99,7 @@ function setView(v) {
   if (v === 'roster') renderRoster();
   if (v === 'settings') renderSettings();
   if (v === 'stats') renderStats();
+  if (v === 'courbes') renderCourbes();
   if (v === 'match') { renderMatch(); } else if (S.fs) setFs(false);
   renderBanner();
 }
@@ -117,6 +118,7 @@ function renderBar() {
     bar.innerHTML = `<h1>Analyse vidéo · HBCCS</h1><span class="grow"></span>
       <button class="btn" type="button" data-act="roster">Effectif</button>
       <button class="btn" type="button" data-act="stats">Statistiques</button>
+      <button class="btn" type="button" data-act="courbes">Courbes</button>
       <button class="btn" type="button" data-act="settings">Réglages</button>
       <button class="btn" type="button" data-act="backup">Sauvegarder</button>
       <button class="btn" type="button" data-act="import">Restaurer</button>${verBadge()}`;
@@ -130,7 +132,7 @@ function renderBar() {
       <button class="btn" type="button" data-act="csv">Export CSV</button>
       <button class="btn" type="button" data-act="settings">Réglages</button>${verBadge()}`;
   } else {
-    const t = ({ roster: 'Effectif', stats: 'Statistiques' })[S.view] || 'Réglages';
+    const t = ({ roster: 'Effectif', stats: 'Statistiques', courbes: 'Courbes de saison' })[S.view] || 'Réglages';
     const back2 = S.view === 'settings' && S.backTo === 'match' && S.m ? '<button class="btn" type="button" data-act="backmatch">‹ Match</button>' : back;
     bar.innerHTML = `${back2}<h1>${t}</h1><span class="grow"></span>${S.view === 'settings' ? '' : '<button class="btn" type="button" data-act="settings">Réglages</button>'}${verBadge()}`;
   }
@@ -650,6 +652,7 @@ document.addEventListener('click', e => {
     }
     case 'closedlg': closeDlg(); break;
     case 'stats': setView('stats'); break;
+    case 'courbes': setView('courbes'); break;
     case 'fs': setFs(!S.fs); break;
     case 'fscard': seqPlay(d.id); if (S.settings.saisie.fsShrink) setFs(false); break;
     case 'fsall': setFs(false); break;

@@ -62,6 +62,8 @@ const Cloud = (() => {
     return t ? JSON.parse(t) : null;
   }
 
+  api.rest = rest;   // lecture/écriture Supabase avec la session coach (utilisé par la page Courbes)
+
   /* ----- matchs et feuilles déjà dans ton appli ----- */
   api.listMatches = async () => {
     const rows = await rest('matches?select=id,equipe,titre,debut,fdm_code,score_nous,score_eux,journee,phase&order=debut.desc');

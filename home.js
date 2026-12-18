@@ -79,6 +79,7 @@ function renderHome() {
         <p class="sect">Accès rapides</p>
         <div class="card"><div class="quick">
           <button class="btn" type="button" data-act="stats"><b>Statistiques</b><small>tous les matchs</small></button>
+          <button class="btn" type="button" data-act="courbes"><b>Courbes</b><small>évolution de la saison</small></button>
           <button class="btn" type="button" data-act="roster"><b>Effectif</b><small>${S.roster.length} joueur${S.roster.length > 1 ? 's' : ''}</small></button>
           <button class="btn" type="button" data-act="settings"><b>Réglages</b><small>catégories, touches, périodes</small></button>
           <button class="btn" type="button" data-act="backup"><b>Sauvegarder</b><small>fichier de secours</small></button>
