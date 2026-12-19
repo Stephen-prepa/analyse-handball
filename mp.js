@@ -54,6 +54,11 @@ const MP = {};
     else if (p.link) { const c = linkToUrl(p.link); if (c.error) { toast(c.error, 5000); return; } S.linkTry = { cors: true, url: c.url }; v.crossOrigin = 'anonymous'; v.src = c.url; }
     else return;
     S.url = null; v.load();
+    clearTimeout(s.wd); /* témoin : si la partie met du temps à arriver (lien lent), on le dit au lieu de rester muet */
+    if (p.link && !s.urls[j]) {
+      toast('Chargement de la partie ' + (j + 1) + '…', 2500);
+      s.wd = setTimeout(() => { if (S.mp === s && s.cur === j && s.sw) toast('La partie ' + (j + 1) + ' met du temps à charger (lien Google Drive). Patiente encore un peu…', 6000); }, 12000);
+    }
   };
   v.addEventListener('loadedmetadata', () => { /* capture : avant les autres réglages de l'app */
     if (!MP.active() || !S.mp.sw) return;
@@ -105,6 +110,18 @@ const MP = {};
     P[i] = { name: r.name, link: String(raw).trim(), dur: r.dur || (old && old.link === String(raw).trim() ? od : 0), size: r.size };
     return '';
   }
+  /* durées inconnues (ex. liens enregistrés avant la v65) : on les relit auprès de Google, sans télécharger la vidéo */
+  MP.unknown = () => (MP.parts() || []).some(p => !num(p.dur));
+  MP.heal = () => {
+    if (MP._heal) return MP._heal;
+    MP._heal = (async () => {
+      const P = MP.parts() || []; let n = 0;
+      for (const p of P) { if (!num(p.dur) && p.link) { const r = await MP.meta(p.link); if (r && num(r.dur)) { p.dur = r.dur; if (r.name && /^Lien /.test(p.name || '')) p.name = r.name; n++; } } }
+      if (n) { saveMatch(); MP.bar(); if (S.videoReady && typeof renderTimeline === 'function') renderTimeline(); }
+      MP._heal = null; return n;
+    })();
+    return MP._heal;
+  };
   MP.reset = () => { const s = S.mp; if (s) (s.urls || []).forEach(u => { try { u && URL.revokeObjectURL(u); } catch (e) { } }); S.mp = null; };
 
   /* un match existant (une seule vidéo) devient « partie 1 » : ses repères ne bougent pas */
@@ -141,6 +158,7 @@ const MP = {};
       ${data ? '<p class="hint">Ce match contient déjà des repères : l’ordre des parties est verrouillé, pour ne pas décaler tes repères.</p>' : ''}
       <div class="btnrow"><button class="btn" type="button" data-mp="close">Terminé</button></div>`);
     $('#dlg').classList.add('mp-dlg');
+    if (MP.unknown() && !MP._heal) MP.heal().then(n => { if (n && $('#dlg').open && $('#dlg').classList.contains('mp-dlg')) MP.dlg(); });
   };
 
   /* range un fichier dans la partie i (la durée est lue avant) */
@@ -187,8 +205,9 @@ const MP = {};
     if (!P || P.length < 2 || !S.m) { el.hidden = true; el.innerHTML = ''; return; }
     const s = MP.state(), t = v.currentTime || 0, o = MP.offs(), j = s.cur >= 0 ? s.cur : -1;
     el.hidden = false;
+    if (MP.unknown() && !MP._heal && !s.healTried) { s.healTried = true; MP.heal(); }
     el.innerHTML = P.map((p, i) => `<button class="pchip ${i === j ? 'on' : ''} ${MP.has(i) ? '' : 'miss'}" type="button" data-mp="goto:${i}">${MP.has(i) ? '' : '⚠ '}Partie ${i + 1}</button>`).join('') +
-      `<span class="hint pb-t">${j >= 0 ? 'dans la partie ' + (j + 1) + ' : ' + fmt(Math.max(0, t - o[j])) + ' / ' + fmt(num(P[j].dur)) : 'aucune partie chargée'}</span><button class="btn small" type="button" data-mp="open">Vidéos…</button>`;
+      `<span class="hint pb-t">${MP.unknown() ? '⚠ durée d’une partie inconnue · ' : ''}${j >= 0 ? 'dans la partie ' + (j + 1) + ' : ' + fmt(Math.max(0, t - o[j])) + ' / ' + fmt(num(P[j].dur)) : 'aucune partie chargée'}</span><button class="btn small" type="button" data-mp="open">Vidéos…</button>`;
   };
   MP.bounds = d => { /* traits de jonction sur la frise */
     const P = MP.parts(); if (!P || P.length < 2 || !d) return '';
@@ -245,7 +264,14 @@ const MP = {};
       if (s.cur >= P.length) MP.go(P.length - 1, 0, false, MP.offs()[P.length - 1]);
       MP.dlg(); MP.bar(); if (S.videoReady) renderTimeline();
     }
-    else if (a === 'goto') { if (!MP.has(i)) { MP.dlg(); return; } if (S.videoReady || s.cur >= 0) { v.currentTime = MP.offs()[i]; } else MP.go(i, 0, false, MP.offs()[i]); }
+    else if (a === 'goto') {
+      if (!MP.has(i)) { MP.dlg(); return; }
+      const jump = () => { if (S.videoReady || s.cur >= 0) { v.currentTime = MP.offs()[i]; } else MP.go(i, 0, false, MP.offs()[i]); };
+      if (i > 0 && P.slice(0, i).some(p => !num(p.dur))) { /* le début de cette partie dépend de la durée des précédentes */
+        toast('Je lis la durée des parties…', 2500);
+        MP.heal().then(() => { if (P.slice(0, i).some(p => !num(p.dur))) { s.diag = 'La durée d’une partie précédente est inconnue : choisis d’abord sa vidéo (ou colle de nouveau son lien) pour pouvoir aller plus loin.'; MP.dlg(); } else jump(); });
+      } else jump();
+    }
   }, true);
   document.addEventListener('change', e => {
     const t = e.target;
