@@ -5,7 +5,7 @@
    Usage : HBCourbes.mount(element, { load: function () { return Promise.resolve([ ...matchs (objets m)... ]); }, version: 'v1.0' });
    Les matchs viennent de la table Supabase stats_matchs (colonne data). */
 var HBCourbes = (function () {
-  var VER = 'c1.2';
+  var VER = 'c1.3';
   var C = { bg: '#0A1628', card: '#0E1F3D', line: '#1A3060', txt: '#C8D4E8', mut: '#8AA0C0', jaune: '#F5C400', bleu: '#5BA0F0', vert: '#2ECC71', rouge: '#E8543A', noir: '#0A1628' };
   var MOIS = ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -17,7 +17,7 @@ var HBCourbes = (function () {
     var P = {}, byNum = {}, endG = m.g || 0, ex = m.exSec || 120;
     (m.players || []).forEach(function (p) {
       byNum[p.num] = p;
-      P[p.num] = { key: keyOf(p), gk: !!p.gk, shots: 0, goals: 0, faced: 0, saves: 0, conc: 0, faced7: 0, saves7: 0, duel: 0, deux: 0, sec: 0, iv: [], win: [], on: false, since: 0 };
+      P[p.num] = { key: keyOf(p), gk: !!p.gk, shots: 0, goals: 0, faced: 0, saves: 0, conc: 0, faced7: 0, saves7: 0, duel: 0, pd: 0, bp: 0, ints: 0, faute: 0, deux: 0, sec: 0, iv: [], win: [], on: false, since: 0 };
     });
     (m.starters || []).forEach(function (n) { if (P[n]) { P[n].on = true; P[n].since = 0; } });
     (m.events || []).forEach(function (e) {
@@ -30,13 +30,17 @@ var HBCourbes = (function () {
         if (e.gk) { s.faced++; if (e.res === 'save') s.saves++; if (e.res === 'goal') s.conc++; if (e.phase === '7 m') { s.faced7++; if (e.res === 'save') s.saves7++; } }
         else { s.shots++; if (e.res === 'goal') s.goals++; }
       } else if (e.type === 'act' && s) {
-        if (e.cat === 'Défense' && e.label === 'Duel perdu') s.duel++;
+        if (e.cat === 'Défense') {
+          if (e.label === 'Duel perdu') s.duel++; else if (e.label === 'Faute défensive') s.faute++; else if (e.label === 'Interception' || e.label === 'Neutralisation') s.ints++;
+        } else if (e.cat === 'Attaque') {
+          if (e.label === 'Passe décisive') s.pd++; else if (e.label === 'Balle perdue') s.bp++;
+        }
       } else if (e.type === 'sanc' && s) {
         if (e.label === '2 minutes') { s.deux++; s.win.push([e.g, e.g + ex]); }
         if (e.label === 'Carton rouge') s.win.push([e.g, 1e9]);
       }
     });
-    var t = { shots: 0, goals: 0, conc: 0, duel: 0, deux: 0, players: 0 };
+    var t = { shots: 0, goals: 0, conc: 0, duel: 0, pd: 0, bp: 0, ints: 0, faute: 0, deux: 0, players: 0 };
     var out = [];
     for (var n in P) {
       var s2 = P[n], a = s2.iv.slice();
@@ -44,7 +48,7 @@ var HBCourbes = (function () {
       var tt = 0;
       a.forEach(function (x) { tt += x[1] - x[0]; s2.win.forEach(function (w) { tt -= overlap(x[0], x[1], w[0], w[1]); }); });
       s2.sec = Math.max(0, tt);
-      t.shots += s2.shots; t.goals += s2.goals; t.conc += s2.conc; t.duel += s2.duel; t.deux += s2.deux;
+      t.shots += s2.shots; t.goals += s2.goals; t.conc += s2.conc; t.duel += s2.duel; t.pd += s2.pd; t.bp += s2.bp; t.ints += s2.ints; t.faute += s2.faute; t.deux += s2.deux;
       if (s2.sec > 0 || s2.shots || s2.faced || s2.duel) t.players++;
       out.push(s2);
     }
@@ -53,26 +57,47 @@ var HBCourbes = (function () {
 
   /* ---------- définition des courbes : chaque valeur = n / d (d=1 pour les moyennes par match) ---------- */
   function ratio(n, d) { return { n: n, d: d }; }
+  function tm(k) { return function (M) { return ratio(M.team[k], 1); }; }
+  function tp(k) { return function (M) { return ratio(M.team[k], Math.max(1, M.team.players)); }; }
+  function pl(k) { return function (M, p) { return ratio(p[k], 1); }; }
+  var NONE = function () { return null; };
   var VUES = {
-    equipe: [
-      { t: 'Réussite au tir', pc: 1, dec: 0, f: function (M) { return ratio(M.team.goals, M.team.shots); }, c: function (M) { return null; }, l2: '' },
-      { t: 'Buts marqués par match', pc: 0, dec: 1, f: function (M) { return ratio(M.team.goals, 1); }, c: function (M) { return ratio(M.team.conc, 1); }, l1: 'Marqués', l2: 'Encaissés' },
-      { t: 'Duels perdus par match', pc: 0, dec: 1, bad: 1, f: function (M) { return ratio(M.team.duel, 1); }, c: function () { return null; }, l2: '' },
-      { t: 'Sanctions 2 min par match', pc: 0, dec: 1, bad: 1, f: function (M) { return ratio(M.team.deux, 1); }, c: function () { return null; }, l2: '' }
-    ],
-    joueur: [
-      { t: 'Réussite au tir', pc: 1, dec: 0, f: function (M, p) { return ratio(p.goals, p.shots); }, c: function (M) { return ratio(M.team.goals, M.team.shots); }, l2: 'Moyenne équipe' },
-      { t: 'Tirs par match', pc: 0, dec: 1, f: function (M, p) { return ratio(p.shots, 1); }, c: function (M) { return ratio(M.team.shots, Math.max(1, M.team.players)); }, l2: 'Moyenne équipe' },
-      { t: 'Duels perdus par match', pc: 0, dec: 1, bad: 1, f: function (M, p) { return ratio(p.duel, 1); }, c: function (M) { return ratio(M.team.duel, Math.max(1, M.team.players)); }, l2: 'Moyenne équipe' },
-      { t: 'Temps de jeu (min)', pc: 0, dec: 0, f: function (M, p) { return ratio(p.sec / 60, 1); }, c: function () { return null; }, l2: '' }
-    ],
+    equipe: {
+      att: [
+        { t: 'Réussite au tir', pc: 1, dec: 0, f: function (M) { return ratio(M.team.goals, M.team.shots); }, c: NONE, l2: '' },
+        { t: 'Buts marqués par match', pc: 0, dec: 1, f: tm('goals'), c: tm('conc'), l1: 'Marqués', l2: 'Encaissés' },
+        { t: 'Passes décisives par match', pc: 0, dec: 1, f: tm('pd'), c: NONE, l2: '' },
+        { t: 'Balles perdues par match', pc: 0, dec: 1, bad: 1, f: tm('bp'), c: NONE, l2: '' }
+      ],
+      def: [
+        { t: 'Buts encaissés par match', pc: 0, dec: 1, bad: 1, f: tm('conc'), c: NONE, l2: '' },
+        { t: 'Duels perdus par match', pc: 0, dec: 1, bad: 1, f: tm('duel'), c: NONE, l2: '' },
+        { t: 'Interceptions et neutralisations par match', pc: 0, dec: 1, f: tm('ints'), c: NONE, l2: '' },
+        { t: 'Sanctions 2 min par match', pc: 0, dec: 1, bad: 1, f: tm('deux'), c: NONE, l2: '' }
+      ]
+    },
+    joueur: {
+      att: [
+        { t: 'Réussite au tir', pc: 1, dec: 0, f: function (M, p) { return ratio(p.goals, p.shots); }, c: function (M) { return ratio(M.team.goals, M.team.shots); }, l2: 'Moyenne équipe' },
+        { t: 'Tirs par match', pc: 0, dec: 1, f: pl('shots'), c: tp('shots'), l2: 'Moyenne équipe' },
+        { t: 'Passes décisives par match', pc: 0, dec: 1, f: pl('pd'), c: tp('pd'), l2: 'Moyenne équipe' },
+        { t: 'Balles perdues par match', pc: 0, dec: 1, bad: 1, f: pl('bp'), c: tp('bp'), l2: 'Moyenne équipe' }
+      ],
+      def: [
+        { t: 'Duels perdus par match', pc: 0, dec: 1, bad: 1, f: pl('duel'), c: tp('duel'), l2: 'Moyenne équipe' },
+        { t: 'Interceptions et neutralisations', pc: 0, dec: 1, f: pl('ints'), c: tp('ints'), l2: 'Moyenne équipe' },
+        { t: 'Fautes défensives par match', pc: 0, dec: 1, bad: 1, f: pl('faute'), c: tp('faute'), l2: 'Moyenne équipe' },
+        { t: 'Sanctions 2 min par match', pc: 0, dec: 1, bad: 1, f: pl('deux'), c: tp('deux'), l2: 'Moyenne équipe' }
+      ]
+    },
     gardien: [
-      { t: '% d’arrêts', pc: 1, dec: 0, f: function (M, p) { return ratio(p.saves, p.faced); }, c: function () { return null; }, l2: '' },
-      { t: 'Tirs subis par match', pc: 0, dec: 0, bad: 1, f: function (M, p) { return ratio(p.faced, 1); }, c: function () { return null; }, l2: '' },
-      { t: 'Arrêts de 7 m', pc: 1, dec: 0, f: function (M, p) { return ratio(p.saves7, p.faced7); }, c: function () { return null; }, l2: '' },
-      { t: 'Buts encaissés par match', pc: 0, dec: 1, bad: 1, f: function (M, p) { return ratio(p.conc, 1); }, c: function () { return null; }, l2: '' }
+      { t: '% d’arrêts', pc: 1, dec: 0, f: function (M, p) { return ratio(p.saves, p.faced); }, c: NONE, l2: '' },
+      { t: 'Tirs subis par match', pc: 0, dec: 0, bad: 1, f: function (M, p) { return ratio(p.faced, 1); }, c: NONE, l2: '' },
+      { t: 'Arrêts de 7 m', pc: 1, dec: 0, f: function (M, p) { return ratio(p.saves7, p.faced7); }, c: NONE, l2: '' },
+      { t: 'Buts encaissés par match', pc: 0, dec: 1, bad: 1, f: function (M, p) { return ratio(p.conc, 1); }, c: NONE, l2: '' }
     ]
   };
+  function specsFor(vue, foc) { var v = VUES[vue]; return v.att ? v[foc === 'def' ? 'def' : 'att'] : v; }
 
   /* ---------- regroupements ---------- */
   function isoWeek(ds) {
@@ -154,7 +179,7 @@ var HBCourbes = (function () {
     '.hbc .hbc-row{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:8px}' +
     '.hbc .hbc-seg{display:flex;background:' + C.card + ';border-radius:14px;padding:4px;border:1px solid ' + C.line + ';margin:0 14px 6px 0}' +
     '.hbc .hbc-seg button{height:38px;padding:0 16px;border-radius:10px;font-size:15px}' +
-    '.hbc .on{background:' + C.jaune + '!important;color:' + C.noir + '!important}' +
+    '.hbc .on{background:' + C.jaune + '!important;color:' + C.noir + '!important}.hbc .on.fa{background:' + C.vert + '!important}.hbc .on.fd{background:#C0392B!important;color:#fff!important}' +
     '.hbc .hbc-who button{height:34px;padding:0 14px;border-radius:17px;font-size:14px;font-weight:700;margin:0 8px 6px 0;border:1px solid ' + C.line + '}' +
     '.hbc .hbc-k{display:flex;flex-wrap:wrap;margin-bottom:6px}' +
     '.hbc .hbc-kc{flex:1;min-width:140px;background:' + C.card + ';border:1px solid ' + C.line + ';border-radius:12px;padding:8px 14px;margin:0 8px 8px 0}' +
@@ -169,14 +194,14 @@ var HBCourbes = (function () {
 
   function mount(el, opt) {
     opt = opt || {};
-    var st = { vue: 'equipe', per: 'journee', who: {}, matchs: null, err: '' };
+    var st = { vue: 'equipe', per: 'journee', foc: 'att', who: {}, matchs: null, err: '' };
     if (!document.getElementById('hbc-css')) { var s = document.createElement('style'); s.id = 'hbc-css'; s.appendChild(document.createTextNode(CSS)); document.head.appendChild(s); }
     function names(vue) {
       var seen = {}, out = [];
-      (st.matchs || []).forEach(function (M) { M.players.forEach(function (p) { if ((vue === 'gardien') === !!p.gk && !seen[p.key] && (p.sec > 0 || p.shots || p.faced)) { seen[p.key] = 1; out.push(p.key); } }); });
+      (st.matchs || []).forEach(function (M) { M.players.forEach(function (p) { if ((vue === 'gardien') === !!p.gk && !seen[p.key] && (p.sec > 0 || p.shots || p.faced || p.duel || p.pd || p.bp || p.ints)) { seen[p.key] = 1; out.push(p.key); } }); });
       return out.sort();
     }
-    function seg(items, cur, attr) { return '<div class="hbc-seg">' + items.map(function (x) { return '<button class="hbc-h' + (cur === x[0] ? ' on' : '') + '" data-' + attr + '="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>'; }
+    function seg(items, cur, attr) { return '<div class="hbc-seg">' + items.map(function (x) { return '<button class="hbc-h' + (cur === x[0] ? ' on' + (attr === 'foc' ? (x[0] === 'def' ? ' fd' : ' fa') : '') : '') + '" data-' + attr + '="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>'; }
     function draw() {
       var h = '<div class="hbc"><div class="hbc-h hbc-title">Évolution de la saison</div>';
       if (st.matchs === null) h += '<div class="hbc-msg">' + (st.err ? esc(st.err) : 'Chargement des matchs…') + '</div>';
@@ -184,9 +209,9 @@ var HBCourbes = (function () {
       else {
         var vue = st.vue, lst = vue === 'equipe' ? [] : names(vue), who = st.who[vue];
         if (vue !== 'equipe' && (!who || lst.indexOf(who) < 0)) who = st.who[vue] = lst[0] || '';
-        h += '<div class="hbc-row">' + seg([['equipe', 'Équipe'], ['joueur', 'Un joueur'], ['gardien', 'Un gardien']], vue, 'vue') + seg([['journee', 'Journée'], ['semaine', 'Semaine'], ['mois', 'Mois'], ['saison', 'Saison']], st.per, 'per') + '</div>';
+        h += '<div class="hbc-row">' + seg([['equipe', 'Équipe'], ['joueur', 'Un joueur'], ['gardien', 'Un gardien']], vue, 'vue') + seg([['journee', 'Journée'], ['semaine', 'Semaine'], ['mois', 'Mois'], ['saison', 'Saison']], st.per, 'per') + (vue !== 'gardien' ? seg([['att', 'Attaque'], ['def', 'Défense']], st.foc, 'foc') : '') + '</div>';
         if (vue !== 'equipe') h += '<div class="hbc-who">' + (lst.length ? lst.map(function (n) { return '<button class="' + (n === who ? 'on' : '') + '" data-who="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') : '<span class="hbc-lg">Aucun ' + (vue === 'gardien' ? 'gardien' : 'joueur') + ' avec des stats.</span>') + '</div>';
-        var specs = VUES[vue], ser = specs.map(function (sp) { return serie(st.matchs, vue, who, sp, st.per); });
+        var specs = specsFor(vue, st.foc), ser = specs.map(function (sp) { return serie(st.matchs, vue, who, sp, st.per); });
         var s0 = ser[0], v0 = s0.filter(function (x) { return x.v != null; }), sp0 = specs[0];
         if (!v0.length) h += '<div class="hbc-msg">Aucune donnée pour cette sélection.</div>';
         else {
@@ -206,10 +231,11 @@ var HBCourbes = (function () {
     }
     el.onclick = function (ev) {
       var t = ev.target;
-      while (t && t !== el && !(t.getAttribute && (t.getAttribute('data-vue') || t.getAttribute('data-per') || t.getAttribute('data-who') != null))) t = t.parentNode;
+      while (t && t !== el && !(t.getAttribute && (t.getAttribute('data-vue') || t.getAttribute('data-per') || t.getAttribute('data-foc') || t.getAttribute('data-who') != null))) t = t.parentNode;
       if (!t || t === el || !t.getAttribute) return;
       if (t.getAttribute('data-vue')) st.vue = t.getAttribute('data-vue');
       else if (t.getAttribute('data-per')) st.per = t.getAttribute('data-per');
+      else if (t.getAttribute('data-foc')) st.foc = t.getAttribute('data-foc');
       else if (t.getAttribute('data-who') != null) st.who[st.vue] = t.getAttribute('data-who');
       draw();
     };
@@ -218,7 +244,7 @@ var HBCourbes = (function () {
       var seen = {};
       var ms = (rows || []).map(function (r) { return r && r.data ? r.data : r; }).filter(function (m) { return m && m.events && m.players; });
       ms = ms.filter(function (m) { var k = m.id || Math.random(); if (seen[k]) return false; seen[k] = 1; return true; });
-      st.matchs = ms.map(statsMatch).filter(function (M) { return M.team.shots + M.team.conc + M.team.duel > 0; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      st.matchs = ms.map(statsMatch).filter(function (M) { return M.team.shots + M.team.conc + M.team.duel + M.team.pd + M.team.bp + M.team.ints > 0; }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
       draw();
     }, function (e) { st.err = 'Impossible de lire les matchs (' + (e && e.message ? e.message : 'erreur') + ').'; draw(); });
     return { refresh: draw };
