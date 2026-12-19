@@ -250,7 +250,7 @@ function renderJournal() {
       <button class="btn small danger" type="button" data-act="delposs" data-id="${p.id}" aria-label="Supprimer">✕</button></span></div>`;
   }).join('');
   $('#journal').innerHTML = `<div class="jh"><div class="sect-h" style="margin:0">Journal · ${m.tags.length} actions · ${m.possessions.length} possessions</div>
-    ${S.lastTag ? '<button class="btn small" type="button" data-act="undo">Annuler la dernière action</button>' : ''}</div>
+    <span class="bt">${S.lastTag ? '<button class="btn small" type="button" data-act="undo">Annuler la dernière action</button>' : ''}<button class="btn small" type="button" data-act="resetask">Recommencer…</button></span></div>
     ${rows || '<p class="hint" style="margin:6px 0 0">Rien de saisi pour l’instant.</p>'}`;
   if (typeof impRender === 'function') impRender();
   renderBanner();
@@ -401,6 +401,53 @@ function renderSettings() {
 /* ---------- boîtes de dialogue ---------- */
 function openDlg(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
 function closeDlg() { const d = $('#dlg'); if (d.open) d.close(); }
+
+/* Recommencer l'analyse d'un match : efface ce qui a été saisi, garde la vidéo / le lien, l'adversaire, la date et la feuille de match */
+const RESET_PARTS = [
+  ['marks', 'Repères (sifflets, temps morts, reprises…)', m => (m.marks || []).length],
+  ['jeu', 'Actions et possessions (marquage, séquençage)', m => (m.tags || []).length + (m.possessions || []).length],
+  ['ann', 'Annotations dessinées sur la vidéo', m => (m.ann || []).length],
+  ['imp', 'Stats importées (CSV)', m => (m.imp ? m.imp.ev.length : 0)]
+];
+function dlgResetMatch() {
+  const m = S.m; if (!m) return;
+  const rows = RESET_PARTS.map(([k, l, n]) => { const c = n(m); return `<label class="chk" style="display:flex;gap:10px;align-items:center;padding:8px 0;${c ? '' : 'opacity:.5'}"><input type="checkbox" id="rs-${k}" ${c ? 'checked' : 'disabled'}><span>${l} <b>· ${c}</b></span></label>`; }).join('');
+  openDlg(`<h2>Recommencer l’analyse de ce match</h2>
+    <p class="hint" style="margin:0">Coche ce que tu veux effacer. La vidéo (ou le lien), l’adversaire, la date et la feuille de match sont <b>gardés</b>.</p>
+    <div style="margin:8px 0">${rows}</div>
+    <p class="hint">Juste après, tu pourras annuler tant que l’app reste ouverte.</p>
+    <div class="btnrow"><button class="btn" type="button" data-act="closedlg">Annuler</button><button class="btn danger" type="button" data-act="resetdo">Tout effacer et recommencer</button></div>`);
+}
+function doResetMatch() {
+  const m = S.m; if (!m) return;
+  const on = k => { const e = document.getElementById('rs-' + k); return e && e.checked && !e.disabled; };
+  const snap = { id: m.id, marks: m.marks, tags: m.tags, possessions: m.possessions, open: m.open, ann: m.ann, imp: m.imp };
+  const did = [];
+  if (on('marks')) { m.marks = []; did.push('repères'); }
+  if (on('jeu')) { m.tags = []; m.possessions = []; m.open = null; did.push('actions et possessions'); }
+  if (on('ann')) { m.ann = []; did.push('annotations'); }
+  if (on('imp')) { delete m.imp; did.push('stats importées'); }
+  if (!did.length) { closeDlg(); return; }
+  S.resetUndo = snap;
+  S.player = null; S.lastTag = null; S.rq.cur = null; S.rq.undoId = null; S.rq.lastSecs = null; S.seqSel = null; S.seqFilter = []; S.playWin = null;
+  if (S.ann) { S.ann.sel = null; S.ann.on = false; }
+  if (typeof IMP !== 'undefined') IMP.play = null;
+  saveMatch(); afterResetMatch();
+  openDlg(`<h2>C’est fait</h2><p>Effacé : ${did.join(', ')}. Tu repars du début de la vidéo.</p>
+    <div class="btnrow"><button class="btn" type="button" data-act="resetundo">Annuler (tout remettre comme avant)</button><button class="btn primary" type="button" data-act="closedlg">Continuer</button></div>`);
+}
+function undoResetMatch() {
+  const m = S.m, s = S.resetUndo; if (!m || !s || s.id !== m.id) { closeDlg(); return; }
+  ['marks', 'tags', 'possessions', 'open', 'ann', 'imp'].forEach(k => { if (s[k] === undefined) delete m[k]; else m[k] = s[k]; });
+  S.resetUndo = null; saveMatch(); afterResetMatch(); closeDlg(); toast('Analyse remise comme avant.', 3500);
+}
+function afterResetMatch() {
+  const v = V();
+  if (S.videoReady) { try { v.pause(); v.currentTime = 0; } catch (e) { } }
+  if (typeof renderBar === 'function') renderBar();
+  renderMarks(); renderTimeline(); renderJournal(); updateTime(v.currentTime || 0);
+  if (typeof rqRender === 'function') rqRender();
+}
 
 function dlgNewMatch() {
   openDlg(`<h2>Nouveau match</h2>
@@ -637,6 +684,9 @@ document.addEventListener('click', e => {
     case 'settings': S.backTo = S.view === 'match' ? 'match' : null; if (S.view === 'match' && S.videoReady) { try { V().pause(); } catch (e) { } } setView('settings'); break;
     case 'backmatch': S.backTo = null; setView('match'); break;
     case 'newmatch': dlgNewMatch(); break;
+    case 'resetask': dlgResetMatch(); break;
+    case 'resetdo': doResetMatch(); break;
+    case 'resetundo': undoResetMatch(); break;
     case 'creatematch': {
       const m = { id: uid(), adversaire: $('#nm-adv').value.trim() || 'Adversaire', date: $('#nm-date').value || today(), created: Date.now(),
         videoName: null, videoSize: null, sheet: [], marks: [], tags: [], possessions: [], ann: [], open: null };

@@ -1,6 +1,6 @@
 'use strict';
 /* Service worker : l'application fonctionne sans connexion après la première ouverture */
-const CACHE = 'hb-analyse-v83';
+const CACHE = 'hb-analyse-v84';
 const FILES = ['./', 'index.html', 'styles.css', 'db.js', 'mp.js', 'cloud.js', 'stats.js', 'ui2.js', 'rapide.js', 'seq.js', 'ann.js', 'track.js', 'suivi.js', 'link.js', 'play.js', 'impstats.js', 'videxp.js', 'courbes.js', 'courbes-app.js', 'home.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
