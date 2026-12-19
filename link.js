@@ -45,15 +45,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const t = S.linkTry; if (!t || !V().getAttribute('src')) return;
     if (t.cors) { t.cors = false; const v = V(); v.removeAttribute('crossorigin'); v.src = t.url; v.load(); return; }
     S.videoReady = false; document.getElementById('novideo').hidden = false;
-    if (/drive\.google\.com|docs\.google\.com/.test(S.m && S.m.videoLink || '')) { /* lien Drive : on demande à Google pourquoi, et on l'affiche */
+    const pj = S.m && S.m.parts && S.mp && S.mp.cur >= 0 && S.m.parts[S.mp.cur], pl = pj && pj.link, cur = pl || (S.m && S.m.videoLink) || '';
+    if (/drive\.google\.com|docs\.google\.com/.test(cur)) { /* lien Drive : on demande à Google pourquoi, et on l'affiche */
       toast('Google refuse de lire cette vidéo : je cherche pourquoi…', 4000);
+      if (pl) { const n = S.mp.cur + 1; linkDiag(pl, true).then(r => { S.mp.diag = '<b>Partie ' + n + '</b> — ' + r.html + (r.ok ? '' : '<br>En attendant : choisis cette partie depuis « Fichiers › Drive » (bouton Changer) : elle est lue sur l’appareil.'); MP.dlg(); }); return; }
       linkDiag(S.m.videoLink, true).then(r => { dlgLink(); const o = document.getElementById('lk-test'); if (!o) return; o.style.color = r.ok ? 'var(--green, #3DDC97)' : 'var(--red)';
         o.innerHTML = r.html + (r.ok ? '' : '<br>En attendant : « Choisir la vidéo du match › Fichiers › Drive » la charge sur l’appareil.'); });
       return;
     }
     toast('Impossible de lire ce lien. Vérifie qu’il est partagé (« toute personne disposant du lien ») et que c’est bien une vidéo MP4.', 6000);
   });
-  V().addEventListener('loadedmetadata', () => { if (S.linkTry && !S.linkTry.cors) toast('Vidéo lue depuis un lien : l’export « Image PNG » des annotations ne sera pas disponible.', 5000); });
+  V().addEventListener('loadedmetadata', () => { if (S.linkTry && !S.linkTry.cors && !S.pngToast) { S.pngToast = 1; toast('Vidéo lue depuis un lien : l’export « Image PNG » des annotations ne sera pas disponible.', 5000); } });
 });
 
 function dlgLink() {

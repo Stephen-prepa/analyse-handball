@@ -80,6 +80,31 @@ const MP = {};
     t.onloadedmetadata = () => fin(num(t.duration)); t.onerror = () => fin(0); t.src = src;
   });
 
+  /* nom + durée d'un lien SANS le télécharger : Google Drive donne la durée du fichier vidéo (aucune lecture, donc pas de quota) */
+  MP.meta = async raw => {
+    const c = linkToUrl(raw); if (c.error) return { error: esc(c.error) };
+    if (c.kind === 'Google Drive') {
+      const id = (/files\/([\w-]+)\?/.exec(c.url) || [])[1], key = driveKey();
+      try {
+        const r = await fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=name,mimeType,size,videoMediaMetadata&supportsAllDrives=true&key=' + encodeURIComponent(key));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { const d = await linkDiag(raw, false); return { error: d.html }; }
+        let dur = j.videoMediaMetadata && Number(j.videoMediaMetadata.durationMillis) / 1000;
+        if (!num(dur)) dur = await MP.probe(c.url);
+        return { url: c.url, kind: c.kind, name: j.name || 'Lien Google Drive', size: Number(j.size) || null, dur: num(dur) };
+      } catch (e) { const d = await linkDiag(raw, false); return { error: d.html }; }
+    }
+    return { url: c.url, kind: c.kind, name: 'Lien ' + c.kind, dur: await MP.probe(c.url) };
+  };
+  /* range un lien dans la partie i ; renvoie un message d'erreur (HTML) ou '' */
+  async function setLink(i, raw) {
+    const s = MP.state(), P = S.m.parts, r = await MP.meta(raw); if (r.error) return r.error;
+    const old = P[i], od = old ? num(old.dur) : 0;
+    if (od && r.dur && Math.abs(od - r.dur) > 1.5 && i < P.length - 1 && hasData(S.m) && !confirm('Cette vidéo ne dure pas pareil que la partie enregistrée (' + fmt(od) + ' → ' + fmt(r.dur) + ').\nLes repères des parties suivantes seront décalés. Continuer ?')) return 'Annulé.';
+    if (s.urls[i]) { try { URL.revokeObjectURL(s.urls[i]); } catch (e) { } s.urls[i] = null; }
+    P[i] = { name: r.name, link: String(raw).trim(), dur: r.dur || (old && old.link === String(raw).trim() ? od : 0), size: r.size };
+    return '';
+  }
   MP.reset = () => { const s = S.mp; if (s) (s.urls || []).forEach(u => { try { u && URL.revokeObjectURL(u); } catch (e) { } }); S.mp = null; };
 
   /* un match existant (une seule vidéo) devient « partie 1 » : ses repères ne bougent pas */
@@ -109,7 +134,9 @@ const MP = {};
     openDlg(`<h2>Vidéo du match</h2>
       <p class="hint" style="margin:0">Une vidéo par période. Elles s’enchaînent comme une seule, sur une seule frise.</p>
       ${slots || '<p class="hint">Aucune vidéo pour l’instant.</p>'}
-      <div class="btnrow" style="margin-top:12px"><button class="btn primary" type="button" data-mp="multi">Choisir plusieurs fichiers d’un coup</button><button class="btn" type="button" data-mp="add">+ Ajouter une partie</button></div>
+      ${s.diag ? `<p class="hint" style="color:var(--red)">${s.diag}</p>` : ''}
+      <div class="btnrow" style="margin-top:12px"><button class="btn primary" type="button" data-mp="multi">Choisir plusieurs fichiers d’un coup</button><button class="btn" type="button" data-mp="links">Coller plusieurs liens</button><button class="btn" type="button" data-mp="add">+ Ajouter une partie</button></div>
+      ${s.linksEdit ? `<div style="margin-top:8px"><textarea id="mp-links" rows="4" style="width:100%" placeholder="Un lien Google Drive par ligne, dans l’ordre : partie 1, partie 2, partie 3" aria-label="Liens des parties"></textarea><div class="btnrow"><button class="btn primary" type="button" data-mp="linksok">Valider les liens</button></div></div>` : ''}
       <p class="hint">Astuce iPad : dans Fichiers, sélectionne les vidéos ensemble. Je les range par heure de tournage${data ? '. Les parties déjà connues sont reconnues par leur nom de fichier.' : ' ; tu peux inverser l’ordre avec ↑ ↓.'}</p>
       ${data ? '<p class="hint">Ce match contient déjà des repères : l’ordre des parties est verrouillé, pour ne pas décaler tes repères.</p>' : ''}
       <div class="btnrow"><button class="btn" type="button" data-mp="close">Terminé</button></div>`);
@@ -179,20 +206,30 @@ const MP = {};
     const P = S.m.parts;
     if (a === 'open') MP.dlg();
     else if (a === 'close') { closeDlg(); MP.bar(); }
-    else if (a === 'pick') { s.slot = i; document.getElementById('filepart').click(); }
-    else if (a === 'multi') document.getElementById('filepartmulti').click();
+    else if (a === 'pick') { s.diag = ''; s.slot = i; document.getElementById('filepart').click(); }
+    else if (a === 'multi') { s.diag = ''; document.getElementById('filepartmulti').click(); }
     else if (a === 'add') { P.push({ name: 'Partie ' + (P.length + 1), dur: 0 }); s.slot = P.length - 1; saveMatch(); MP.dlg(); document.getElementById('filepart').click(); }
-    else if (a === 'link') { s.linkEdit = s.linkEdit === i ? -1 : i; MP.dlg(); }
+    else if (a === 'link') { s.linkEdit = s.linkEdit === i ? -1 : i; s.diag = ''; MP.dlg(); }
     else if (a === 'linkok') {
-      const val = (document.getElementById('mp-link') || {}).value || '', c = linkToUrl(val), er = document.getElementById('mp-err');
-      if (c.error) { if (er) er.textContent = c.error; return; }
-      if (er) er.textContent = 'Lecture de la durée…';
-      MP.probe(c.url).then(d => {
-        if (s.urls[i]) { try { URL.revokeObjectURL(s.urls[i]); } catch (err) { } s.urls[i] = null; }
-        P[i] = { name: 'Lien ' + c.kind, link: val.trim(), dur: d }; s.linkEdit = -1;
-        if (!d) toast('Durée non lue : elle sera connue dès que cette partie sera chargée.', 5000);
-        MP.afterChange(i);
-      });
+      const val = (document.getElementById('mp-link') || {}).value || '', er = document.getElementById('mp-err');
+      if (er) er.textContent = 'Vérification du lien auprès de Google…';
+      setLink(i, val).then(msg => { if (msg) { if (er) er.innerHTML = msg; return; } s.linkEdit = -1; s.diag = ''; MP.afterChange(i); });
+    }
+    else if (a === 'links') { s.linksEdit = !s.linksEdit; s.diag = ''; MP.dlg(); }
+    else if (a === 'linksok') {
+      const raws = ((document.getElementById('mp-links') || {}).value || '').split(/\s+/).filter(x => /^https?:\/\//i.test(x));
+      if (!raws.length) { s.diag = 'Colle au moins un lien (un par ligne).'; MP.dlg(); return; }
+      (async () => {
+        s.diag = ''; const bad = [];
+        for (let k = 0; k < raws.length; k++) {
+          toast('Vérification du lien ' + (k + 1) + ' sur ' + raws.length + '…', 2500);
+          while (P.length <= k) P.push({ name: 'Partie ' + (P.length + 1), dur: 0 });
+          const msg = await setLink(k, raws[k]); if (msg) bad.push('<b>Lien ' + (k + 1) + '</b> — ' + msg);
+        }
+        s.linksEdit = false; s.diag = bad.join('<br>');
+        const first = P.findIndex(p => p.link); MP.afterChange(first < 0 ? 0 : first);
+        if (!bad.length) toast(raws.length + ' lien' + (raws.length > 1 ? 's rangés' : ' rangé') + '.', 4000);
+      })();
     }
     else if (a === 'up' || a === 'down') {
       const k = a === 'up' ? i - 1 : i + 1; if (k < 0 || k >= P.length || hasData(S.m)) return;
