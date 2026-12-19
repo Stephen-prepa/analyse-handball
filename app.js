@@ -146,7 +146,7 @@ function renderBar() {
 function renderMatch() {
   renderMarks(); renderTimeline(); renderJournal(); renderPanel();
   $('#novideo').hidden = S.videoReady; $('#savedlink').hidden = !S.m.videoLink;
-  $('#novideo-name').textContent = S.m.videoName && !S.videoReady ? 'Dernière vidéo utilisée : ' + S.m.videoName + (S.m.videoNote ? ' · Emplacement noté : ' + S.m.videoNote : '') : '';
+  $('#novideo-name').textContent = S.m.parts && S.m.parts.length > 1 && !S.videoReady ? 'Match en ' + S.m.parts.length + ' parties : ' + S.m.parts.map((p, i) => (i + 1) + ' = ' + p.name).join(' · ') : S.m.videoName && !S.videoReady ? 'Dernière vidéo utilisée : ' + S.m.videoName + (S.m.videoNote ? ' · Emplacement noté : ' + S.m.videoNote : '') : '';
   updateTime(V().currentTime || 0);
 }
 
@@ -207,11 +207,12 @@ function renderTimeline() {
           <div class="row tall">${segs}${openSeg}</div>
           <div class="row">${ticks}</div>
           ${m.imp && typeof impTicks === 'function' ? `<div class="row">${impTicks()}</div>` : ''}
+          ${MP.bounds(d)}
           <div id="playhead"></div>
         </div>
       </div>
     </div>`;
-  updateTime(V().currentTime || 0);
+  updateTime(V().currentTime || 0); MP.bar();
 }
 
 /* met en évidence (liseret jaune) dans le journal la séquence choisie en bas */
@@ -458,7 +459,7 @@ function loadVideo(file) {
   m.videoName = file.name; m.videoSize = file.size; saveMatch();
 }
 function unloadVideo() {
-  const v = V(); v.pause();
+  const v = V(); v.pause(); MP.reset();
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = null; S.videoReady = false; S.linkTry = null; v.removeAttribute('crossorigin'); v.removeAttribute('src'); v.load();
 }
@@ -702,7 +703,7 @@ document.addEventListener('click', e => {
     case 'backup': download(`sauvegarde-analyse-${today()}.json`, backupJSON(), 'application/json'); break;
     case 'import': $('#fileimport').click(); break;
     case 'csv': if (S.m) download(`${slug(S.m.date + '-hbccs-' + S.m.adversaire)}.csv`, buildCSV(S.m), 'text/csv;charset=utf-8'); break;
-    case 'pickvideo': $('#filevideo').click(); break;
+    case 'pickvideo': if (S.m && S.m.parts) MP.dlg(); else $('#filevideo').click(); break;
 
     case 'play': if (needVideo()) { v.paused ? playV() : v.pause(); } break;
     case 'seek': if (needVideo()) v.currentTime = Math.min(Math.max(v.currentTime + Number(d.d), 0), v.duration || 1e9); break;

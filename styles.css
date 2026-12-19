@@ -553,3 +553,15 @@ body.trk-on #anntools>*:not(.trk-box){pointer-events:none;opacity:.45}
 .imp-pre div{display:flex;gap:10px;font-size:14px;padding:6px 0;border-bottom:1px solid var(--line)}
 .imp-pre .t{width:170px;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
 dialog.imp-dlg{width:min(680px,95vw)}
+
+/* match en plusieurs vidéos */
+#partbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 2px}
+#partbar .pb-t{margin:0 6px;flex:1;min-width:120px}
+.pchip{min-height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--raised);font-weight:700;font-size:13px}
+.pchip.on{background:var(--accent);border-color:var(--accent);color:var(--ink)} .pchip.miss{color:#FFB020}
+.pbound{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;opacity:.75;z-index:2;pointer-events:none}
+.slot{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}
+.slot .n{width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--ink);display:grid;place-items:center;font-weight:800}
+.slot small{display:block;color:var(--muted)} .slot .bt{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.slot .ok{color:var(--green);font-weight:700}.slot .wa{color:#FFB020;font-weight:700}
+dialog.mp-dlg{width:min(680px,95vw)}

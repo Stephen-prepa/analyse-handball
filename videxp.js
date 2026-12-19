@@ -18,7 +18,7 @@ function vxAudio() {
   return VX.ac;
 }
 const vxItems = ids => (ids ? seqList().filter(p => ids.includes(p.id)) : seqVisible()).slice().sort((a, b) => a.start - b.start);
-const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b) }; };
+const vxWin = p => { const w = seqWin(p); return { a: w.a, b: Math.min(w.b, V().duration || w.b, MP.endOf(w.a)) }; }; /* match en plusieurs vidéos : l'export s'arrête à la jonction */
 /* fenêtre réellement enregistrée : celle de la séquence, élargie pour ne pas perdre un arrêt sur image posé tout au bord */
 /* titre d'un export : Action - joueur - issue (puis, pour le nom de fichier : équipe adverse - date j/m/a) */
 const vxTitle = p => [
@@ -29,7 +29,7 @@ const vxTitle = p => [
 const vxDate = d => { const t = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return t ? t[3] + '/' + t[2] + '/' + t[1] : (d || ''); };
 const vxMatchTxt = m => [m.adversaire, vxDate(m.date)].filter(Boolean).join(' - ');
 function vxExp(p) {
-  const w = vxWin(p), cap = V().duration || Infinity; let a = w.a, b = w.b;
+  const w = vxWin(p), cap = Math.min(V().duration || Infinity, MP.endOf(w.a)); let a = w.a, b = w.b;
   annList().forEach(x => {
     if (x.type === 'joueur' || x.type === 'espace' || !annOwns(p, x)) return;
     const shows = Math.max(0, x.t1 - x.t0); /* temps pendant lequel le dessin reste affiché en lecture */

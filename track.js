@@ -308,7 +308,7 @@ if (typeof document !== 'undefined') {
     const onFrame = (now, meta) => {
       if (!live) return;
       lastAt = performance.now();
-      const t = meta && meta.mediaTime != null ? meta.mediaTime : v.currentTime;
+      const t = meta && meta.mediaTime != null ? meta.mediaTime + MP.off() : v.currentTime;
       if (t > last + 1e-4) {
         const a = performance.now(); let f;
         try { f = TRK.grab(v, sz.w, sz.h); } catch (e) { end({ reason: 'error', why: 'Lecture de l’image impossible pour le suivi.' }); return; }
