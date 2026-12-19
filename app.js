@@ -130,6 +130,7 @@ function renderBar() {
       <button class="btn" type="button" data-act="sheet">Feuille de match</button>
       <button class="btn" type="button" data-act="stats">Statistiques</button>
       <button class="btn" type="button" data-act="csv">Export CSV</button>
+      <button class="btn ${S.m.imp ? 'primary' : ''}" type="button" data-imp="menu">${S.m.imp ? 'Stats importées' : 'Importer stats'}</button>
       <button class="btn" type="button" data-act="settings">Réglages</button>${verBadge()}`;
   } else {
     const t = ({ roster: 'Effectif', stats: 'Statistiques', courbes: 'Courbes de saison' })[S.view] || 'Réglages';
@@ -200,11 +201,12 @@ function renderTimeline() {
   $('#timeline').innerHTML = `<div class="sect-h">Chronologie</div>
     <div class="tl-wrap" id="tlwrap">
       <div class="tl">
-        <div class="labs"><div class="lab">Repères</div><div class="lab tall">Possessions</div><div class="lab">Actions</div></div>
+        <div class="labs"><div class="lab">Repères</div><div class="lab tall">Possessions</div><div class="lab">Actions</div>${m.imp ? '<div class="lab">Stats</div>' : ''}</div>
         <div class="tracks" id="tracks">
           <div class="row">${marks}</div>
           <div class="row tall">${segs}${openSeg}</div>
           <div class="row">${ticks}</div>
+          ${m.imp && typeof impTicks === 'function' ? `<div class="row">${impTicks()}</div>` : ''}
           <div id="playhead"></div>
         </div>
       </div>
@@ -249,6 +251,7 @@ function renderJournal() {
   $('#journal').innerHTML = `<div class="jh"><div class="sect-h" style="margin:0">Journal · ${m.tags.length} actions · ${m.possessions.length} possessions</div>
     ${S.lastTag ? '<button class="btn small" type="button" data-act="undo">Annuler la dernière action</button>' : ''}</div>
     ${rows || '<p class="hint" style="margin:6px 0 0">Rien de saisi pour l’instant.</p>'}`;
+  if (typeof impRender === 'function') impRender();
   renderBanner();
 }
 
