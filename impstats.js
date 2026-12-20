@@ -6,8 +6,8 @@
 
 const IMP = { pend: null, filter: 'all', player: '', play: null };
 const IMP_COLS = ['match', 'adversaire', 'date', 'periode', 'temps_jeu', 'horodatage', 'type', 'numero', 'joueur', 'action', 'zone', 'impact', 'issue', 'phase', 'categorie', 'cause'];
-const IMP_FILT = [['all', 'Tout'], ['but', 'Buts'], ['tir', 'Tirs'], ['gk', 'Gardien'], ['act', 'Actions'], ['sanc', 'Sanctions']];
-const IMP_TAG = { but: 'BUT', tir: 'TIR', gk: 'GB', act: 'ACTION', sanc: 'SANCTION', sub: 'CHGT' };
+const IMP_FILT = [['all', 'Tout'], ['but', 'Buts'], ['tir', 'Tirs'], ['gk', 'Gardien'], ['act', 'Actions'], ['sanc', 'Sanctions'], ['rec', 'Récupérations'], ['rep', 'Replis']];
+const IMP_TAG = { but: 'BUT', tir: 'TIR', gk: 'GB', act: 'ACTION', sanc: 'SANCTION', sub: 'CHGT', rec: 'RÉCUP', rep: 'REPLI' };
 const impNorm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /* ---------- lecture du CSV ---------- */
@@ -31,6 +31,7 @@ function impParse(text) {
   const rows = impCells(text);
   if (rows.length < 2) return { error: 'Le fichier est vide.' };
   const head = rows[0].map(h => impNorm(h).replace(/ /g, '_')), ix = {};
+  if (head.indexOf('ligne') >= 0 && head.indexOf('video_s') >= 0) return impParseColl(rows, head); /* export « Collectif » de Stats HBCCS */
   IMP_COLS.forEach(c => { ix[c] = head.indexOf(c); });
   if (ix.match < 0 || ix.periode < 0 || ix.temps_jeu < 0 || ix.type < 0) return { error: 'Ce fichier n’a pas les colonnes de l’export « Stats HBCCS » (match, periode, temps_jeu, type…).' };
   const g = (r, c) => (ix[c] >= 0 ? (r[ix[c]] || '') : '');
@@ -48,16 +49,42 @@ function impParse(text) {
   return { matches: [...by.values()] };
 }
 
+/* ---------- export « Collectif » (récupérations et replis) : ils portent leur heure de vidéo (video_s) ---------- */
+function impParseColl(rows, head) {
+  const ix = c => head.indexOf(c), g = (r, c) => (ix(c) >= 0 ? (r[ix(c)] || '') : '');
+  const by = new Map();
+  rows.slice(1).forEach((r, n) => {
+    const key = g(r, 'match'); if (!key) return;
+    if (!by.has(key)) by.set(key, { key, opp: g(r, 'adversaire'), date: g(r, 'date'), ev: [] });
+    const rep = g(r, 'ligne') === 'repli', vs = g(r, 'video_s'), v = vs === '' ? null : Number(String(vs).replace(',', '.'));
+    by.get(key).ev.push({
+      i: n, period: Number(g(r, 'periode')) || 1, pc: impSec(g(r, 'temps_jeu')), wall: Date.parse(g(r, 'horodatage')) || null,
+      type: rep ? 'repli' : 'recup', pnum: '', name: '', zone: '', impact: '', phase: '', cat: '', cause: '', adj: 0,
+      act: rep ? 'Repli ' + g(r, 'n') : 'Récupération ' + g(r, 'n'),
+      res: rep ? g(r, 'resultat_repli') : g(r, 'issue'),
+      sec: g(r, rep ? 'secteur_repli' : 'secteur'), ctype: g(r, 'type'), tm: g(r, 'tm_provoque'), proj: g(r, 'projection'),
+      sbut: g(r, 'secteur_but'), cpb: g(r, 'cause_pas_but'),
+      vsec: v != null && isFinite(v) ? v : null
+    });
+  });
+  if (!by.size) return { error: 'Aucune ligne trouvée dans ce fichier.' };
+  return { matches: [...by.values()] };
+}
+
 /* ---------- classement et texte d'une action ---------- */
 function impKind(e) {
   if (e.type === 'shot') return e.act === 'Tir adverse' ? 'gk' : (e.res === 'But' ? 'but' : 'tir');
   if (e.type === 'sanc') return 'sanc';
   if (e.type === 'act') return 'act';
   if (e.type === 'sub') return 'sub';
+  if (e.type === 'recup') return 'rec';
+  if (e.type === 'repli') return 'rep';
   return null; /* pause, reprise, fin de période : servent seulement à caler */
 }
 function impText(e) {
   const who = e.name ? e.name : (e.pnum ? '#' + e.pnum : '');
+  if (e.type === 'recup') return ['Récup ' + e.act.replace('Récupération ', '#'), e.sec, e.ctype, e.tm === 'oui' ? 'TM provoqué' : '', e.proj, e.res, e.sbut, e.cpb].filter(Boolean).join(' · ');
+  if (e.type === 'repli') return ['Repli ' + e.act.replace('Repli ', '#'), e.res, e.sec].filter(Boolean).join(' · ');
   if (e.type === 'shot') return [who, e.act, e.res, e.zone ? 'zone ' + e.zone : '', e.impact].filter(Boolean).join(' · ');
   if (e.type === 'sanc') return [who, e.act, e.cause].filter(Boolean).join(' · ');
   return [who, e.act, e.cat && e.type === 'act' && !String(e.act).includes(e.cat) ? e.cat : ''].filter(Boolean).join(' · ');
@@ -73,6 +100,10 @@ function impAnchors(ev) {
 function impPlace(m, imp) { /* calcule e.vt (secondes de vidéo) ou null si le sifflet de la période n'est pas posé */
   const anc = impAnchors(imp.ev);
   imp.ev.forEach(e => {
+    if (e.vsec !== undefined) { /* Collectif : heure de vidéo donnée, pas besoin de sifflet */
+      const o = (imp.offs && imp.offs[e.period]) || 0;
+      e.vt = e.vsec == null ? null : Math.max(0, e.vsec + o + (e.adj || 0)); return;
+    }
     const mk = impMark(m, e.period);
     if (!mk) { e.vt = null; return; }
     const off = (imp.offs && imp.offs[e.period]) || 0;
@@ -100,13 +131,14 @@ function impDlg() {
   impPlace(m, imp);
   const shown = impShown(imp.ev), per = impPeriods(shown);
   const rows = per.map(n => {
-    const mk = impMark(m, n), cnt = shown.filter(e => e.period === n).length, off = (imp.offs[n] || 0);
+    const dir = shown.some(e => e.period === n && e.vsec !== undefined), nov = shown.filter(e => e.period === n && e.vsec === null).length;
+    const mk = dir ? { t: 0 } : impMark(m, n), cnt = shown.filter(e => e.period === n).length - (dir ? nov : 0), off = (imp.offs[n] || 0);
     return `<tr><td><b>P${n}</b></td>
-      <td>${mk ? 'Sifflet début P' + n + ' · ' + fmtL(mk.t) : '<span class="imp-wa">à poser sur la vidéo</span>'}</td>
+      <td>${dir ? 'Heure de vidéo notée dans l’appli' + (nov ? ' · ' + nov + ' sans heure' : '') : mk ? 'Sifflet début P' + n + ' · ' + fmtL(mk.t) : '<span class="imp-wa">à poser sur la vidéo</span>'}</td>
       <td class="imp-off"><button class="btn small" type="button" data-imp="pset:${n}:-1" aria-label="Décaler de moins une seconde">−1 s</button><b>${impSign(off)}</b><button class="btn small" type="button" data-imp="pset:${n}:1" aria-label="Décaler de plus une seconde">+1 s</button></td>
       <td class="${mk ? 'imp-ok' : 'imp-wa'}">${mk ? '✓ ' + cnt : '⚠ ' + cnt + ' sans repère'}</td></tr>`;
   }).join('');
-  const missing = per.filter(n => !impMark(m, n));
+  const missing = per.filter(n => !impMark(m, n) && !shown.some(e => e.period === n && e.vsec !== undefined));
   const pv = impShown(imp.ev).filter(e => e.vt != null).sort((a, b) => a.vt - b.vt).slice(0, 3);
   const kn = impKnown(m, imp.ev);
   const sel = st.matches && st.matches.length > 1 ? `<label class="imp-sel">Match du fichier <select data-imp-sel>${st.matches.map((x, i) => `<option value="${i}" ${i === st.sel ? 'selected' : ''}>${esc(x.opp)} · ${esc(x.date)} (${impShown(x.ev).length} actions)</option>`).join('')}</select></label>` : '';
