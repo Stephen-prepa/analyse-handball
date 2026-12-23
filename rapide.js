@@ -128,7 +128,7 @@ function rqSave(forceInc) {
   if (p.end <= p.start) p.end = p.start + 1;
   S.m.possessions.push(p); S.m.possessions.sort((a, b) => a.start - b.start);
   S.rq.cur = null; S.seqSel = p.id;
-  if (S.fsb) { S.fsb.open = false; S.fsb.t0 = null; }
+  if (S.fsb) { S.fsb.open = fsBandOn(); S.fsb.t0 = null; }       // mode bandeau : la palette revient tout de suite pour la situation suivante
   saveMatch();
   if (!forceInc) {
     S.rq.lastSecs = (performance.now() - c.wall0) / 1000;

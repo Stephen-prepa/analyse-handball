@@ -72,7 +72,7 @@ function setFs(on) {
   S.fs = !!on && S.view === 'match';
   const m = document.getElementById('match'); if (m) { m.classList.toggle('fs', S.fs); m.classList.toggle('band', fsBandOn()); }
   document.body.classList.toggle('fs', S.fs);
-  if (!S.fs) { const f = fsb(); f.open = false; f.t0 = null; }
+  { const f = fsb(); f.open = fsBandOn(); f.t0 = null; }      // mode bandeau : la palette est là dès l'entrée en grand écran
   const b = document.getElementById('fsbtn'); if (b) b.textContent = S.fs ? 'Réduire (F)' : 'Plein écran (F)';
   const mb = document.getElementById('fsmodebtn'); if (mb) mb.textContent = 'Mode : ' + (S.settings.saisie.fsMode === 'band' ? 'bandeau' : 'classique');
   renderFsCol(); if (S.m) renderBanner();
@@ -98,7 +98,7 @@ function renderFsBand() {
   const el = document.getElementById('fsband'); if (!el) return;
   if (!fsBandOn() || !S.m) { el.hidden = true; el.dataset.h = ''; el.innerHTML = ''; return; }
   const c = S.rq.cur, f = fsb(), ord = rqOrder();
-  const mk = document.getElementById('fsmark'); if (mk) mk.textContent = c ? '● Continuer' : '● Marquer';
+  const mk = document.getElementById('fsmark'); if (mk) { mk.textContent = c ? '● Continuer' : '● Marquer'; mk.style.display = f.open ? 'none' : ''; }
   const undo = S.rq.undoId && Date.now() < S.rq.undoUntil ? '<div class="rq-undo"><span>Situation enregistrée</span><button class="btn small" type="button" data-act="rqundo">Annuler</button><i></i></div>' : '';
   let html = '';
   if (f.open) {
