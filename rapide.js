@@ -18,7 +18,12 @@ function rqOrder() {
   if (pi > first) { o.splice(pi, 1); o.splice(first, 0, 'phase'); }
   return o;
 }
-const rqNewCur = () => ({ t0: V().currentTime, wall0: performance.now(), phase: null, jeu: null, res: null, joueur: null });
+function rqNewCur() {
+  const f = S.fsb, pre = !!f && f.t0 != null && fsBandOn() && performance.now() - f.wall0 < 30000;   // « Marquer » du bandeau : l'instant du 1er appui
+  const c = { t0: pre ? f.t0 : V().currentTime, wall0: pre ? f.wall0 : performance.now(), phase: null, jeu: null, res: null, joueur: null };
+  if (f) f.t0 = null;
+  return c;
+}
 const rqFilled = (s, c) => !!c[s];
 function rqApplies(s, c) {
   if (s === 'jeu') { const ph = rqPhase(c.phase); return !!ph && ph.jeu !== false && rqJeux(ph).length > 0; }
@@ -75,12 +80,12 @@ function rqHtml() {
     <section class="card">${lower}</section>${undo}`;
 }
 
-function rqRender() { if (S.view === 'match' && (S.tab || 'rapide') === 'rapide') renderPanel(); }
-function rqRefreshAll() { renderPanel(); renderTimeline(); renderJournal(); }
+function rqRender() { renderFsBand(); if (S.view === 'match' && (S.tab || 'rapide') === 'rapide') renderPanel(); }
+function rqRefreshAll() { renderPanel(); renderTimeline(); renderJournal(); renderFsBand(); }
 
 function rqPick(step, id) {
   if (!needVideo()) return;
-  const fromFs = S.fs;
+  const fromFs = S.fs && !fsBandOn();      // mode bandeau : on reste en grand écran
   const ord = rqOrder(), first = ord[0];
   let c = S.rq.cur;
   if (c && step === first && ord.some(s => s !== first && c[s])) { rqSave(true); c = null; }   // nouvelle situation
@@ -93,6 +98,7 @@ function rqPick(step, id) {
   }
   if (fromFs) { c.fromFs = true; setFs(false); }        // depuis le grand écran : la vidéo se réduit, la suite s'affiche
   if (S.tab !== 'rapide') S.tab = 'rapide';
+  if (fsBandOn()) fsb().open = true;
   if (rqNext(c) === null) rqSave(false); else rqRender();
 }
 function rqClear(step) {
@@ -122,6 +128,7 @@ function rqSave(forceInc) {
   if (p.end <= p.start) p.end = p.start + 1;
   S.m.possessions.push(p); S.m.possessions.sort((a, b) => a.start - b.start);
   S.rq.cur = null; S.seqSel = p.id;
+  if (S.fsb) { S.fsb.open = false; S.fsb.t0 = null; }
   saveMatch();
   if (!forceInc) {
     S.rq.lastSecs = (performance.now() - c.wall0) / 1000;
@@ -146,11 +153,15 @@ function rqResume(id) {
 
 /* chrono dans la carte (appelé à chaque image) */
 function rqTick() {
-  const el = document.getElementById('rqtimer'); if (!el) return;
-  const c = S.rq.cur;
-  if (c) { const s = (performance.now() - c.wall0) / 1000; el.textContent = s.toFixed(1).replace('.', ',') + ' s'; el.className = 'rq-timer ' + (s <= 4 ? 'ok' : 'slow'); }
-  else if (S.rq.lastSecs != null) { const s = S.rq.lastSecs; el.textContent = 'saisi en ' + s.toFixed(1).replace('.', ',') + ' s'; el.className = 'rq-timer ' + (s <= 4 ? 'ok' : 'slow'); }
-  else { el.textContent = 'objectif 4 s'; el.className = 'rq-timer'; }
+  const el = document.getElementById('rqtimer'), eb = fsBandOn() ? document.querySelector('.fsb-timer') : null;
+  if (!el && !eb) return;
+  const c = S.rq.cur, f = S.fsb;
+  let txt, cls = '';
+  if (c || (f && f.t0 != null && f.open)) { const s = (performance.now() - (c ? c.wall0 : f.wall0)) / 1000; txt = s.toFixed(1).replace('.', ',') + ' s'; cls = s <= 4 ? 'ok' : 'slow'; }
+  else if (S.rq.lastSecs != null) { const s = S.rq.lastSecs; txt = 'saisi en ' + s.toFixed(1).replace('.', ',') + ' s'; cls = s <= 4 ? 'ok' : 'slow'; }
+  else txt = 'objectif 4 s';
+  if (el) { el.textContent = txt; el.className = 'rq-timer ' + cls; }
+  if (eb) { eb.textContent = txt; eb.className = 'rq-timer fsb-timer ' + cls; }
 }
 
 /* ---------- Réglages ---------- */

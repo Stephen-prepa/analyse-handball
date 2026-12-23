@@ -568,3 +568,40 @@ dialog.mp-dlg{width:min(680px,95vw)}
 /* v63 : import Collectif */
 .imp-pl.i-rec,.tick.i-rec{background:#2FD27A} .imp-pl.i-rep,.tick.i-rep{background:#E8543A}
 .imp-tag.i-rec{background:#2FD27A} .imp-tag.i-rep{background:#E8543A}
+
+/* grand écran, mode « bandeau » : la vidéo remplit l'écran, le transport et le marquage rapide sont en bandeaux translucides par-dessus */
+#fsband,.fsmark,#fsmodebtn{display:none}
+.fsmark{min-height:44px;padding:0 18px;font-weight:800;font-size:16px;background:var(--accent);border-color:var(--accent);color:var(--ink)}
+#match.fs #fsmodebtn{display:inline-flex}
+#match.fs.band .fsmark{display:inline-flex}
+#match.fs.band{grid-template-columns:minmax(0,1fr)}
+#match.fs.band #left{padding:0;gap:0}
+#match.fs.band #vidwrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:0}
+#match.fs.band #stage{position:absolute;inset:0;z-index:0;max-width:none;max-height:none;width:auto;min-height:0;margin:0;aspect-ratio:auto;border:0;border-radius:0}
+#match.fs.band #fsband:not([hidden]){display:block}
+#match.fs.band #fsband,#match.fs.band #transport,#match.fs.band #partbar{position:relative;z-index:3;margin:0;border:0;border-radius:0;background:rgba(14,19,24,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#match.fs.band #fsband{padding:8px 14px 6px}
+#match.fs.band #plbar{display:none}
+#match.fs.band #transport .trow [data-act="pickvideo"],#match.fs.band #transport .trow [data-link="ask"]{display:none}
+.fsb-h{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.fsb-t{font-weight:700;font-size:16px}
+#fsband .rq-grid{gap:6px;--rq-h:50px!important;--rq-fs:16px!important}
+#fsband .rq-opt:not(.rq-cat){background:rgba(31,40,50,.82)}
+#fsband .rq-opt:not(.rq-cat)[aria-pressed="true"]{background:var(--accent)}
+#fsband .rq-crumbs{margin:0 0 6px;min-height:0}
+#fsband .rq-undo{margin-top:6px}
+#match.fs.band #fscol{position:absolute;top:10px;right:10px;width:220px;max-height:45%;z-index:4;padding:0;gap:6px;overflow:auto;pointer-events:none}
+#match.fs.band #fscol>*{pointer-events:auto}
+#match.fs.band #fscol .sect-h{display:none}
+#match.fs.band .fs-card{background:rgba(31,40,50,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);min-height:0;padding:6px 10px}
+#match.fs.band #fscol .btn{min-height:34px;font-size:13px;background:rgba(31,40,50,.72)}
+#match.fs.band #fscol .hint{background:rgba(14,19,24,.65);padding:4px 10px;border-radius:8px;margin:0;color:var(--text)}
+/* mode bandeau sur écran étroit (iPad à la verticale) : même plein écran, la vidéo remplit toute la hauteur */
+@media (max-width:900px){
+  #match.fs.band.view{display:block;overflow:hidden}
+  #match.fs.band #left{position:absolute;inset:0;overflow:hidden;padding:0}
+  #match.fs.band #vidwrap{position:absolute;inset:0;top:0;padding:0;background:transparent;flex:none;z-index:1}
+  #match.fs.band #stage{flex:none;aspect-ratio:auto;max-height:none;max-width:none;margin:0}
+  #match.fs.band #fscol{width:190px}
+  #match.fs.band #transport .trow{flex:1 1 100%;flex-wrap:wrap}
+}

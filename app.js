@@ -708,7 +708,10 @@ document.addEventListener('click', e => {
     case 'stats': setView('stats'); break;
     case 'courbes': setView('courbes'); break;
     case 'fs': setFs(!S.fs); break;
-    case 'fscard': seqPlay(d.id); if (S.settings.saisie.fsShrink) setFs(false); break;
+    case 'fscard': seqPlay(d.id); if (S.settings.saisie.fsShrink && !fsBandOn()) setFs(false); break;
+    case 'fsmark': fsbOpen(); break;
+    case 'fsbclose': fsbClose(); break;
+    case 'fsmode': fsModeToggle(); break;
     case 'fsall': setFs(false); break;
     case 'colorpick': dlgColor(Number(d.i)); break;
     case 'setcolor': setPhaseColor(Number(d.i), d.c); break;
@@ -844,6 +847,8 @@ document.addEventListener('change', e => {
     const k = t.dataset.sk;
     S.settings.saisie[k] = t.type === 'checkbox' ? t.checked : Math.min(30, Math.max(1, Number(t.value) || 5));
     saveSettings(); applyReplayBtn();
+  } else if (t.dataset.fsmode) {
+    S.settings.saisie.fsMode = t.value === 'band' ? 'band' : 'classic'; saveSettings();
   } else if (t.dataset.rq) {
     S.settings.rapide[t.dataset.rq] = Math.min(60, Math.max(0, Number(t.value) || 0)); saveSettings();
   } else if (t.dataset.rqres) {

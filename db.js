@@ -2,8 +2,8 @@
 /* Stockage local (IndexedDB) + valeurs par défaut */
 
 /* numéro de version affiché dans l'app : à changer à chaque livraison (et le nom du cache dans sw.js) */
-const APP_VERSION='67';
-const APP_CACHE = 'hb-analyse-v87';
+const APP_VERSION='68';
+const APP_CACHE = 'hb-analyse-v88';
 
 const DB = (() => {
   let db;
@@ -43,7 +43,7 @@ const DEFAULTS = {
   periods: 3,
   periodMinutes: 18,
   fps: 25,
-  saisie: { autoPause: false, recap: false, replay: true, replaySec: 5, fsShrink: true, fsReturn: true },
+  saisie: { autoPause: false, recap: false, replay: true, replaySec: 5, fsShrink: true, fsReturn: true, fsMode: 'classic' },
   /* marquage rapide : ordre des étapes, fenêtre autour du premier appui, résultats proposés (ids de « issues ») par côté */
   rapide: { before: 6, after: 3, order: ['phase', 'jeu', 'res', 'joueur'], res: { attaque: ['but', 'pas-but'], defense: ['but-enc', 'pas-but'] } },
   shortcuts: { next: ']', prev: '[', end5: 'e', end10: 'E', start5: 's', start10: 'S', replay: 'r', setIn: 'i', setOut: 'o', fs: 'f' },

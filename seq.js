@@ -70,21 +70,65 @@ function renderBanner() {
 /* grand écran : la vidéo remplit la fenêtre, une colonne montre les dernières séquences */
 function setFs(on) {
   S.fs = !!on && S.view === 'match';
-  const m = document.getElementById('match'); if (m) m.classList.toggle('fs', S.fs);
+  const m = document.getElementById('match'); if (m) { m.classList.toggle('fs', S.fs); m.classList.toggle('band', fsBandOn()); }
   document.body.classList.toggle('fs', S.fs);
+  if (!S.fs) { const f = fsb(); f.open = false; f.t0 = null; }
   const b = document.getElementById('fsbtn'); if (b) b.textContent = S.fs ? 'Réduire (F)' : 'Plein écran (F)';
+  const mb = document.getElementById('fsmodebtn'); if (mb) mb.textContent = 'Mode : ' + (S.settings.saisie.fsMode === 'band' ? 'bandeau' : 'classique');
   renderFsCol(); if (S.m) renderBanner();
+}
+
+/* grand écran, mode « bandeau » : les étapes du marquage rapide s'affichent en bas de la vidéo, sans quitter le grand écran.
+   Mêmes étapes, mêmes boutons, même enregistrement que le panneau de droite : seul l'endroit change. */
+const fsBandOn = () => !!(S.fs && S.settings.saisie.fsMode === 'band');
+const fsb = () => S.fsb || (S.fsb = { open: false, t0: null, wall0: 0 });
+function fsbOpen() {
+  if (!needVideo()) return;
+  const f = fsb();
+  if (!S.rq.cur) { f.t0 = V().currentTime; f.wall0 = performance.now(); }   // l'instant du « Marquer » compte, pas celui du 2e appui
+  f.open = true; renderFsBand();
+}
+function fsbClose() { const f = fsb(); f.open = false; f.t0 = null; renderFsBand(); }
+function fsModeToggle() {
+  const k = S.settings.saisie; k.fsMode = k.fsMode === 'band' ? 'classic' : 'band';
+  saveSettings(); fsbClose(); setFs(S.fs);
+  toast(k.fsMode === 'band' ? 'Grand écran : mode bandeau' : 'Grand écran : mode classique');
+}
+function renderFsBand() {
+  const el = document.getElementById('fsband'); if (!el) return;
+  if (!fsBandOn() || !S.m) { el.hidden = true; el.dataset.h = ''; el.innerHTML = ''; return; }
+  const c = S.rq.cur, f = fsb(), ord = rqOrder();
+  const mk = document.getElementById('fsmark'); if (mk) mk.textContent = c ? '● Continuer' : '● Marquer';
+  const undo = S.rq.undoId && Date.now() < S.rq.undoUntil ? '<div class="rq-undo"><span>Situation enregistrée</span><button class="btn small" type="button" data-act="rqundo">Annuler</button><i></i></div>' : '';
+  let html = '';
+  if (f.open) {
+    const nx = c ? rqNext(c) : ord[0], done = c ? ord.filter(s => rqFilled(s, c)) : [];
+    const crumbs = done.map(s => `<button type="button" class="rq-crumb" ${s === 'phase' ? `style="--cc:${esc(catColor(c.phase))}"` : ''} data-act="rqclear" data-s="${s}">${esc(rqValueLabel(s, c[s]))} ✕</button>`).join('');
+    let body = '';
+    if (nx) {
+      const opts = rqOptions(nx, c || {}), n = opts.length;
+      const cols = nx === 'joueur' ? (n <= 8 ? n : n <= 16 ? 8 : 10) : n <= 4 ? n : n <= 8 ? 4 : n <= 10 ? 5 : 6;
+      body = n ? rqGrid(nx, opts, null, Math.max(1, cols))
+        : `<p class="hint">Aucun choix disponible pour cette étape.</p>${nx === 'joueur' ? '<button class="btn" type="button" data-act="sheet">Composer la feuille</button>' : ''}`;
+    }
+    html = `<div class="fsb-h"><span class="fsb-t">${done.length + 1} · ${nx ? STEP_TITLE[nx] : ''}</span><span class="rq-timer fsb-timer">objectif 4 s</span><span class="grow"></span><button class="btn small" type="button" data-act="fsbclose">⌄ Replier</button></div>`
+      + (crumbs ? `<div class="rq-crumbs">${crumbs}</div>` : '') + body + undo;
+  } else html = undo;
+  el.hidden = !html;
+  if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
 }
 function renderFsCol() {
   const col = document.getElementById('fscol'); if (!col) return;
+  renderFsBand();
   if (!S.fs || !S.m) { col.hidden = true; return; }
   col.hidden = false;
+  const band = fsBandOn();
   const first = rqOrder()[0], opts = rqOptions(first, S.rq.cur || {});
   const marks = opts.length ? rqGrid(first, opts, S.rq.cur && S.rq.cur[first], 2)
     : first === 'joueur' ? '<p class="hint">Aucun joueur sur la feuille de match.</p>' : '<p class="hint">Aucune catégorie : ajoute-en dans Réglages.</p>';
   const undo = S.rq.undoId && Date.now() < S.rq.undoUntil ? '<div class="rq-undo"><span>Situation enregistrée</span><button class="btn small" type="button" data-act="rqundo">Annuler</button><i></i></div>' : '';
-  const list = [...seqList()].sort((a, b) => (b.wall || 0) - (a.wall || 0)).slice(0, 3);
-  col.innerHTML = `<div class="sect-h" style="margin:0">Marquer · ${STEP_TITLE[first]}</div>${marks}${undo}
+  const list = [...seqList()].sort((a, b) => (b.wall || 0) - (a.wall || 0)).slice(0, band ? 2 : 3);
+  col.innerHTML = (band ? '' : `<div class="sect-h" style="margin:0">Marquer · ${STEP_TITLE[first]}</div>${marks}${undo}`) + `
     <div class="sect-h" style="margin:8px 0 0">Dernières séquences</div>
     ${list.map(p => `<button type="button" class="fs-card" style="--cc:${catColor(p.phase, p.phaseColor)}" data-act="fscard" data-id="${p.id}"><b>${esc(seqTitle(p))}</b><span>${seqInfo(p)}</span></button>`).join('') || '<p class="hint" style="margin:0">Aucune séquence pour l’instant.</p>'}
     <button class="btn" type="button" data-act="fsall">Toutes les séquences</button>`;
@@ -141,14 +185,14 @@ document.addEventListener('keydown', e => {
   if (S.view !== 'match' || !S.m) return;
   const tag = (e.target.tagName || '').toLowerCase();
   if (['input', 'textarea', 'select'].includes(tag) || $('#dlg').open || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'Escape' && S.fs) { setFs(false); return; }
+  if (e.key === 'Escape' && S.fs) { if (fsBandOn() && fsb().open) fsbClose(); else setFs(false); return; }
   const ph = !e.repeat && !(S.ann && S.ann.on) && S.settings.phases.find(p => p.key && p.key === e.key);
   if (ph) { e.preventDefault(); rqPick('phase', ph.id); return; }
   const sc = S.settings.shortcuts, act = Object.keys(sc).find(k => sc[k] === e.key);
   if (!act) return;
   if (act === 'fs') { e.preventDefault(); setFs(!S.fs); return; }
   const p = seqList().find(x => x.id === S.seqSel), v = V();
-  if (S.fs && S.settings.saisie.fsShrink && (p || act === 'next' || act === 'prev')) setFs(false);
+  if (S.fs && S.settings.saisie.fsShrink && !fsBandOn() && (p || act === 'next' || act === 'prev')) setFs(false);
   if (act === 'next') { e.preventDefault(); seqSelect(1); return; }
   if (act === 'prev') { e.preventDefault(); seqSelect(-1); return; }
   if (act === 'replay') { e.preventDefault(); if (p) seqPlay(p.id); else if (S.videoReady) { v.currentTime = Math.max(0, v.currentTime - S.settings.saisie.replaySec); playV(); } return; }
